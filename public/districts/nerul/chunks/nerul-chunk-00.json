@@ -1,0 +1,7 @@
+{
+  "chunkId": "nerul-chunk-00",
+  "districtId": "nerul",
+  "roadCount": 238,
+  "buildingCount": 275,
+  "notes": "Phase 0 sample chunk placeholder referencing Nerul OSM test bounding box."
+}

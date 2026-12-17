@@ -1,0 +1,14 @@
+[
+  {
+    "id": "prop.bollard.nerul01",
+    "type": "model",
+    "url": "/assets/shared/props/nerul_bollard01.glb",
+    "format": "glb",
+    "bytes": 1588,
+    "contentHash": "sha256:31a18a5f4b0a962cc01336812794adc751fceb768d53930f213c724ca08d29b5",
+    "licenceId": "project-authored-cc0",
+    "tags": ["prop", "street", "bollard"],
+    "lod": 0,
+    "dependencies": []
+  }
+]

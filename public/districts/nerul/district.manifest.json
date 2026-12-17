@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "districtId": "nerul",
+  "displayName": "Nerul (Phase 0 Sample)",
+  "districtVersion": "0.1.0-phase0",
+  "coordinateSystem": "EPSG:32643",
+  "worldOrigin": {
+    "longitude": 73.017,
+    "latitude": 19.033
+  },
+  "bounds": {
+    "minX": -400,
+    "minZ": -400,
+    "maxX": 450,
+    "maxZ": 400
+  },
+  "chunks": [
+    {
+      "chunkId": "nerul-chunk-00",
+      "url": "/districts/nerul/chunks/nerul-chunk-00.json",
+      "bounds": {
+        "minX": -400,
+        "minZ": -400,
+        "maxX": 450,
+        "maxZ": 400
+      },
+      "lodLevels": [0],
+      "priority": 1,
+      "critical": true,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "estimatedBytes": 180
+    }
+  ],
+  "sharedAssetIds": ["prop.bollard.nerul01"],
+  "connections": [],
+  "attribution": [
+    {
+      "source": "OpenStreetMap",
+      "licence": "ODbL-1.0",
+      "attributionText": "© OpenStreetMap contributors",
+      "sourceUrl": "https://www.openstreetmap.org/copyright"
+    }
+  ]
+}
