@@ -42,6 +42,7 @@ export interface ProjectedRoad {
   highwayType: string;
   name: string | null;
   lanes: number | null;
+  oneway: boolean;
   points: GameLocalPoint[];
 }
 
@@ -159,11 +160,14 @@ export function parseOverpassToNerulSample(
       if (lanes === null) {
         roadsMissingLanes++;
       }
+      const oneway =
+        tags["oneway"] === "yes" || tags["oneway"] === "1" || tags["oneway"] === "true";
       roads.push({
         osmId: way.id,
         highwayType: tags["highway"],
         name,
         lanes,
+        oneway,
         points,
       });
     } else if (tags["building"]) {

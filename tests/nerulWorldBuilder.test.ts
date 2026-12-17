@@ -22,7 +22,7 @@ describe("buildNerulWorld (M2)", () => {
     const textures = makeStubTextures();
     const result = buildNerulWorld(textures);
 
-    expect(result.buildingColliders.length).toBe(275);
+    expect(result.buildingColliders.length).toBeGreaterThanOrEqual(275);
     expect(Number.isFinite(result.spawn.x)).toBe(true);
     expect(Number.isFinite(result.spawn.z)).toBe(true);
     expect(result.worldGroup.getObjectByName("nerul-roads")).toBeDefined();

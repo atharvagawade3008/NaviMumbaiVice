@@ -1,9 +1,9 @@
 # Nerul OSM Sample — Data Quality Report
 
-- **Query Date (ISO):** 2026-12-17T06:36:39.086Z
-- **OSM Base Timestamp:** 2026-12-17T06:35:01Z
+- **Query Date (ISO):** 2026-12-17T07:45:22.735Z
+- **OSM Base Timestamp:** 2026-12-17T07:44:10Z
 - **Coordinate System:** EPSG:32643
-- **Bounds (WGS84):** lat [19.03, 19.036], lon [73.014, 73.021]
+- **Bounds (WGS84):** lat [19.026, 19.04], lon [73.01, 73.026]
 - **Attribution:** © OpenStreetMap contributors
 - **Licence:** ODbL-1.0
 
@@ -11,18 +11,18 @@
 
 | Metric                        | Count |
 | ----------------------------- | ----: |
-| Raw OSM nodes                 |  2882 |
-| Raw OSM ways                  |   513 |
-| Valid roads                   |   238 |
+| Raw OSM nodes                 | 15364 |
+| Raw OSM ways                  |  2912 |
+| Valid roads                   |   887 |
 | Omitted roads (< 2 nodes)     |     0 |
-| Valid buildings               |   275 |
+| Valid buildings               |  2025 |
 | Omitted buildings (< 3 nodes) |     0 |
 
 ## Tag Completeness & Limitations
 
-- Buildings with explicit `height`: **0**
-- Buildings with inferred height (from `building:levels` or default 12 m): **275**
-- Roads missing `name` tag: **200**
-- Roads missing `lanes` tag: **218**
+- Buildings with explicit `height`: **2**
+- Buildings with inferred height (from `building:levels` or default 12 m): **2023**
+- Roads missing `name` tag: **729**
+- Roads missing `lanes` tag: **828**
 - Road geometries are OSM centrelines, not full lane/curb polygons.
 - Elevation is flat (0 m) pending terrain/DEM integration.

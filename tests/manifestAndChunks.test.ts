@@ -15,15 +15,15 @@ describe("ManifestSchemas", () => {
     ) as unknown;
     const manifest = parseDistrictManifest(raw);
     expect(manifest.districtId).toBe("nerul");
-    expect(manifest.chunks).toHaveLength(1);
+    expect(manifest.chunks).toHaveLength(9);
   });
 
   it("validates the Nerul sample chunk payload", async () => {
     const raw = JSON.parse(
-      await readFile(path.resolve("public/districts/nerul/chunks/nerul-chunk-00.json"), "utf8"),
+      await readFile(path.resolve("public/districts/nerul/chunks/nerul-chunk-1-1.json"), "utf8"),
     ) as unknown;
     const payload = parseChunkPayload(raw);
-    expect(payload.chunkId).toBe("nerul-chunk-00");
+    expect(payload.chunkId).toBe("nerul-chunk-1-1");
     expect(payload.districtId).toBe("nerul");
     expect(payload.roadCount).toBeGreaterThan(0);
     expect(payload.buildingCount).toBeGreaterThan(0);

@@ -34,7 +34,7 @@ describe("validateAllAssets CLI suite", () => {
     expect(result.errors).toEqual([]);
     expect(result.checkedSharedAssets).toBeGreaterThanOrEqual(2);
     expect(result.checkedDistricts).toBe(1);
-    expect(result.checkedChunks).toBe(1);
+    expect(result.checkedChunks).toBe(9);
   });
 
   it("fails on tampered SHA-256 hash or placeholder hash", async () => {

@@ -1,5 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import type { BuildingColliderBox } from "../world/NerulWorldBuilder.ts";
+import type { TerrainHeightfieldData } from "../world/TerrainBuilder.ts";
 
 export const COLLISION_GROUP_WORLD = 0x0001;
 export const COLLISION_GROUP_VEHICLE = 0x0002;
@@ -17,6 +18,7 @@ export interface RaycastHit {
 export class PhysicsWorld {
   private rapierWorld: RAPIER.World | null = null;
   private initialized = false;
+  private fallbackGroundBody: RAPIER.RigidBody | null = null;
 
   async init(): Promise<void> {
     if (this.initialized) {
@@ -35,9 +37,10 @@ export class PhysicsWorld {
     return this.rapierWorld;
   }
 
-  addBuildingColliders(boxes: BuildingColliderBox[]): void {
+  addBuildingColliders(boxes: BuildingColliderBox[]): RAPIER.RigidBody[] {
     const world = this.world;
     const membership = (COLLISION_GROUP_WORLD << 16) | 0xffff;
+    const bodies: RAPIER.RigidBody[] = [];
 
     for (const box of boxes) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
@@ -51,7 +54,40 @@ export class PhysicsWorld {
         .setFriction(0.6)
         .setRestitution(0.1);
       world.createCollider(colliderDesc, body);
+      bodies.push(body);
     }
+    return bodies;
+  }
+
+  addTerrainHeightfield(data: TerrainHeightfieldData): RAPIER.RigidBody {
+    const world = this.world;
+    if (this.fallbackGroundBody) {
+      world.removeRigidBody(this.fallbackGroundBody);
+      this.fallbackGroundBody = null;
+    }
+
+    const membership = (COLLISION_GROUP_WORLD << 16) | 0xffff;
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(data.centerX, 0, data.centerZ),
+    );
+    const colliderDesc = RAPIER.ColliderDesc.heightfield(
+      data.nrows,
+      data.ncols,
+      data.heights,
+      data.scale,
+    )
+      .setCollisionGroups(membership)
+      .setFriction(1.0)
+      .setRestitution(0.0);
+    world.createCollider(colliderDesc, body);
+    return body;
+  }
+
+  removeRigidBody(body: RAPIER.RigidBody): void {
+    if (!this.rapierWorld) {
+      return;
+    }
+    this.rapierWorld.removeRigidBody(body);
   }
 
   castWorldRay(
@@ -107,5 +143,6 @@ export class PhysicsWorld {
       .setFriction(1.0)
       .setRestitution(0.0);
     world.createCollider(groundCollider, groundBody);
+    this.fallbackGroundBody = groundBody;
   }
 }

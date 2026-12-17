@@ -1,38 +1,166 @@
 {
   "schemaVersion": 1,
   "districtId": "nerul",
-  "displayName": "Nerul (Phase 0 Sample)",
-  "districtVersion": "0.1.0-phase0",
+  "displayName": "Nerul (Phase 2 Multi-Chunk)",
+  "districtVersion": "0.2.0-phase2",
   "coordinateSystem": "EPSG:32643",
   "worldOrigin": {
     "longitude": 73.017,
     "latitude": 19.033
   },
   "bounds": {
-    "minX": -400,
-    "minZ": -400,
-    "maxX": 450,
-    "maxZ": 400
+    "minX": -750,
+    "minZ": -750,
+    "maxX": 750,
+    "maxZ": 750
   },
   "chunks": [
     {
-      "chunkId": "nerul-chunk-00",
-      "url": "/districts/nerul/chunks/nerul-chunk-00.json",
+      "chunkId": "nerul-chunk-0-0",
+      "url": "/districts/nerul/chunks/nerul-chunk-0-0.json",
       "bounds": {
-        "minX": -400,
-        "minZ": -400,
-        "maxX": 450,
-        "maxZ": 400
+        "minX": -750,
+        "minZ": -750,
+        "maxX": -250,
+        "maxZ": -250
       },
-      "lodLevels": [0],
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:b3baf24191e81a2d7ac6568662c0a2ee3b99582a94f19accdd4363b1c39e2579",
+      "estimatedBytes": 179
+    },
+    {
+      "chunkId": "nerul-chunk-1-0",
+      "url": "/districts/nerul/chunks/nerul-chunk-1-0.json",
+      "bounds": {
+        "minX": -250,
+        "minZ": -750,
+        "maxX": 250,
+        "maxZ": -250
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:89c1763d63db4c30d0c5dde6d7280cf02f52c0ff7dbc95d45324ac6d56f625ab",
+      "estimatedBytes": 178
+    },
+    {
+      "chunkId": "nerul-chunk-2-0",
+      "url": "/districts/nerul/chunks/nerul-chunk-2-0.json",
+      "bounds": {
+        "minX": 250,
+        "minZ": -750,
+        "maxX": 750,
+        "maxZ": -250
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:d2620b58787941e3f08db870ccee84727df232f6ac9d8104050562acd929a7cb",
+      "estimatedBytes": 177
+    },
+    {
+      "chunkId": "nerul-chunk-0-1",
+      "url": "/districts/nerul/chunks/nerul-chunk-0-1.json",
+      "bounds": {
+        "minX": -750,
+        "minZ": -250,
+        "maxX": -250,
+        "maxZ": 250
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:f4d4e79d5e73091d84a30b8976ac1427b0501c3eac1c5bf813af639108af81c1",
+      "estimatedBytes": 178
+    },
+    {
+      "chunkId": "nerul-chunk-1-1",
+      "url": "/districts/nerul/chunks/nerul-chunk-1-1.json",
+      "bounds": {
+        "minX": -250,
+        "minZ": -250,
+        "maxX": 250,
+        "maxZ": 250
+      },
+      "lodLevels": [0, 1],
       "priority": 1,
       "critical": true,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:444b2555ae14985527fb924ea87370f5565a8bb7d7639de5cb8e2becdd6e6354",
-      "estimatedBytes": 191
+      "contentHash": "sha256:7c17c799a38e72decaa08864077919e6a4825802ac12d2459468537e5b60d3f3",
+      "estimatedBytes": 178
+    },
+    {
+      "chunkId": "nerul-chunk-2-1",
+      "url": "/districts/nerul/chunks/nerul-chunk-2-1.json",
+      "bounds": {
+        "minX": 250,
+        "minZ": -250,
+        "maxX": 750,
+        "maxZ": 250
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:ed25e95c0551277eb3ffbfc45a9b29df4196a9345eb29ea9f3aca1ffc6e5dc36",
+      "estimatedBytes": 177
+    },
+    {
+      "chunkId": "nerul-chunk-0-2",
+      "url": "/districts/nerul/chunks/nerul-chunk-0-2.json",
+      "bounds": {
+        "minX": -750,
+        "minZ": 250,
+        "maxX": -250,
+        "maxZ": 750
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:b49ee9874f219ded48b0e91c28199f62b915a3bd9db6039d0c4e7a5893d1ca7a",
+      "estimatedBytes": 176
+    },
+    {
+      "chunkId": "nerul-chunk-1-2",
+      "url": "/districts/nerul/chunks/nerul-chunk-1-2.json",
+      "bounds": {
+        "minX": -250,
+        "minZ": 250,
+        "maxX": 250,
+        "maxZ": 750
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:4dcbb637543e6479c197bb30edc60e63e5034c5ce589b39e62d9474bea47061d",
+      "estimatedBytes": 176
+    },
+    {
+      "chunkId": "nerul-chunk-2-2",
+      "url": "/districts/nerul/chunks/nerul-chunk-2-2.json",
+      "bounds": {
+        "minX": 250,
+        "minZ": 250,
+        "maxX": 750,
+        "maxZ": 750
+      },
+      "lodLevels": [0, 1],
+      "priority": 2,
+      "critical": false,
+      "dependencies": ["prop.bollard.nerul01"],
+      "contentHash": "sha256:a1edde6ded764f07dfe3b31fb7561be68c4f1b37a556e84fac51e0eaaf65c59c",
+      "estimatedBytes": 175
     }
   ],
-  "sharedAssetIds": ["prop.bollard.nerul01"],
+  "sharedAssetIds": ["prop.bollard.nerul01", "vehicle.player.sedan01"],
   "connections": [],
   "attribution": [
     {
@@ -40,6 +168,11 @@
       "licence": "ODbL-1.0",
       "attributionText": "© OpenStreetMap contributors",
       "sourceUrl": "https://www.openstreetmap.org/copyright"
+    },
+    {
+      "source": "Copernicus DEM GLO-90 via Open-Meteo",
+      "licence": "CC-BY-4.0",
+      "attributionText": "Copernicus DEM via Open-Meteo Elevation API"
     }
   ]
 }

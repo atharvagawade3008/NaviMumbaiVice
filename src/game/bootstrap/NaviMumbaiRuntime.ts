@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import nerulSampleData from "../../data/nerul-sample/nerul-osm-sample.json";
 import type {
   CameraMode,
   GameRuntime,
@@ -10,6 +11,7 @@ import type {
 import { CameraRig } from "../cameras/CameraRig.ts";
 import { AssetRegistry } from "../core/AssetRegistry.ts";
 import { FixedStepLoop } from "../core/FixedStepLoop.ts";
+import { TerrainSampler } from "../geography/TerrainSampler.ts";
 import { InputSystem } from "../input/InputSystem.ts";
 import { PhysicsWorld } from "../physics/PhysicsWorld.ts";
 import {
@@ -18,8 +20,13 @@ import {
 } from "../rendering/ProceduralTextures.ts";
 import { getQualityConfig } from "../rendering/QualitySettings.ts";
 import { SceneManager } from "../rendering/SceneManager.ts";
+import { RoadGraph } from "../traffic/RoadGraph.ts";
+import { TrafficManager } from "../traffic/TrafficManager.ts";
 import { VehicleController } from "../vehicles/VehicleController.ts";
-import { buildNerulWorld, type SpawnTransform } from "../world/NerulWorldBuilder.ts";
+import { parseDistrictManifest } from "../world/ManifestSchemas.ts";
+import type { SpawnTransform } from "../world/NerulWorldBuilder.ts";
+import { isDrivableHighway, type WorldRoadData } from "../world/RoadBuilder.ts";
+import { WorldStreamManager } from "../world/WorldStreamManager.ts";
 
 export interface RuntimeCallbacks {
   onPauseRequested?: () => void;
@@ -28,9 +35,55 @@ export interface RuntimeCallbacks {
   onContextLost?: (reason: string) => void;
 }
 
+function findSpawnOnNerulRoad(roads: WorldRoadData[], sampler: TerrainSampler): SpawnTransform {
+  let bestDist = Infinity;
+  let bestSpawn: SpawnTransform = { x: 0, y: sampler.sampleHeight(0, 0) + 0.6, z: 0, yaw: 0 };
+
+  for (const road of roads) {
+    if (!isDrivableHighway(road.highwayType)) {
+      continue;
+    }
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const a = road.points[i];
+      const b = road.points[i + 1];
+      if (!a || !b) {
+        continue;
+      }
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
+      const dist = Math.hypot(midX, midZ);
+      if (dist < bestDist) {
+        bestDist = dist;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        bestSpawn = {
+          x: midX,
+          y: sampler.sampleHeight(midX, midZ) + 0.6,
+          z: midZ,
+          yaw: Math.atan2(-dx, -dz),
+        };
+      }
+    }
+  }
+
+  return bestSpawn;
+}
+
+function getTrafficDensityForPreset(preset: QualityPreset): number {
+  switch (preset) {
+    case "low":
+      return 6;
+    case "medium":
+      return 12;
+    case "high":
+      return 20;
+  }
+}
+
 /**
  * Dedicated Three.js + Rapier 3D game runtime for Navi Mumbai Vice.
- * Owns renderer, SceneManager, PhysicsWorld, AssetRegistry, VehicleController, and CameraRig.
+ * Owns renderer, SceneManager, PhysicsWorld, AssetRegistry, WorldStreamManager,
+ * TrafficManager, VehicleController, and CameraRig.
  */
 export class NaviMumbaiRuntime implements GameRuntime {
   private renderer: THREE.WebGLRenderer | null = null;
@@ -47,6 +100,8 @@ export class NaviMumbaiRuntime implements GameRuntime {
   private readonly cameraRig = new CameraRig();
   private readonly callbacks: RuntimeCallbacks;
 
+  private streamManager: WorldStreamManager | null = null;
+  private trafficManager: TrafficManager | null = null;
   private vehicleController: VehicleController | null = null;
   private vehicleRoot: THREE.Object3D | null = null;
   private spawnTransform: SpawnTransform = { x: 0, y: 0.6, z: 0, yaw: 0 };
@@ -54,10 +109,11 @@ export class NaviMumbaiRuntime implements GameRuntime {
   private status: RuntimeStatus = "idle";
   private qualityPreset: QualityPreset = "medium";
   private rafId: number | null = null;
-  private activeChunksCount = 1;
+  private streamTickCounter = 0;
 
   private readonly tmpPosePos = new THREE.Vector3();
   private readonly tmpPoseQuat = new THREE.Quaternion();
+  private readonly tmpForward = new THREE.Vector3();
 
   private readonly handleResize = (): void => {
     if (!this.renderer || !this.camera || !this.canvas) {
@@ -110,31 +166,68 @@ export class NaviMumbaiRuntime implements GameRuntime {
 
       this.setupLighting(sceneManager.scene);
 
-      this.callbacks.onLoadingProgress?.(30, "Initializing Rapier 3D physics...");
+      this.callbacks.onLoadingProgress?.(25, "Initializing Rapier 3D physics...");
       await this.physics.init();
       if (this.isDisposed()) {
         return;
       }
 
-      this.callbacks.onLoadingProgress?.(50, "Loading shared asset manifest...");
+      this.callbacks.onLoadingProgress?.(45, "Verifying shared assets...");
       await this.loadSharedManifestAndAssets();
       if (this.isDisposed()) {
         return;
       }
 
-      this.callbacks.onLoadingProgress?.(75, "Building Nerul geographic environment...");
-      const textures = createEnvironmentTextures();
-      this.textures = textures;
-      const nerulWorld = buildNerulWorld(textures);
-      this.spawnTransform = nerulWorld.spawn;
-      sceneManager.addStatic(nerulWorld.worldGroup);
-      this.physics.addBuildingColliders(nerulWorld.buildingColliders);
-      await this.placeInstancedBollards(sceneManager, nerulWorld.bollardTransforms);
+      this.callbacks.onLoadingProgress?.(65, "Streaming Nerul terrain and roads...");
+      const districtResp = await fetch("/districts/nerul/district.manifest.json");
+      if (!districtResp.ok) {
+        throw new Error(`Failed to load Nerul district manifest: ${String(districtResp.status)}`);
+      }
+      const districtManifest = parseDistrictManifest((await districtResp.json()) as unknown);
       if (this.isDisposed()) {
         return;
       }
 
-      this.callbacks.onLoadingProgress?.(90, "Spawning player vehicle...");
+      const sampler = new TerrainSampler();
+      const dataset = nerulSampleData as { roads: WorldRoadData[] };
+      this.spawnTransform = findSpawnOnNerulRoad(dataset.roads, sampler);
+
+      const textures = createEnvironmentTextures();
+      this.textures = textures;
+
+      const streamManager = new WorldStreamManager(
+        districtManifest,
+        sampler,
+        sceneManager,
+        this.physics,
+        this.assets,
+        textures,
+        {
+          terrainSegments: this.qualityPreset === "low" ? 14 : 22,
+          lodDistanceMeters: this.qualityPreset === "low" ? 500 : 750,
+        },
+      );
+      this.streamManager = streamManager;
+      await streamManager.loadInitialChunks(
+        new THREE.Vector3(this.spawnTransform.x, this.spawnTransform.y, this.spawnTransform.z),
+      );
+      if (this.isDisposed()) {
+        return;
+      }
+
+      this.callbacks.onLoadingProgress?.(82, "Initializing Nerul road traffic...");
+      const roadGraph = new RoadGraph(dataset.roads);
+      const traffic = new TrafficManager(
+        roadGraph,
+        sampler,
+        sceneManager,
+        20,
+        getTrafficDensityForPreset(this.qualityPreset),
+      );
+      traffic.spawnInBounds({ minX: -300, minZ: -300, maxX: 300, maxZ: 300 });
+      this.trafficManager = traffic;
+
+      this.callbacks.onLoadingProgress?.(92, "Spawning player vehicle...");
       this.vehicleController = new VehicleController(this.physics, this.spawnTransform);
       this.vehicleRoot = await this.createVehicleVisual();
       sceneManager.addDynamic(this.vehicleRoot);
@@ -185,6 +278,7 @@ export class NaviMumbaiRuntime implements GameRuntime {
 
   setQualityPreset(preset: QualityPreset): void {
     this.qualityPreset = preset;
+    this.trafficManager?.setDensityCount(getTrafficDensityForPreset(preset));
     this.applyQualityPreset();
   }
 
@@ -209,7 +303,7 @@ export class NaviMumbaiRuntime implements GameRuntime {
       physicsTimeMs: Number(metrics.physicsTimeMs.toFixed(3)),
       drawCalls: info?.render.calls ?? 0,
       triangles: info?.render.triangles ?? 0,
-      activeChunks: this.activeChunksCount,
+      activeChunks: this.streamManager?.getActiveChunkCount() ?? 0,
       loadedAssetBytes: this.assets.getLoadedBytes(),
       speedKmh: this.vehicleController?.getSpeedKmh() ?? 0,
       gearLabel: this.vehicleController?.getGearLabel() ?? "N",
@@ -233,6 +327,12 @@ export class NaviMumbaiRuntime implements GameRuntime {
     if (this.canvas) {
       this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
     }
+
+    this.trafficManager?.dispose();
+    this.trafficManager = null;
+
+    this.streamManager?.dispose();
+    this.streamManager = null;
 
     this.textures?.dispose();
     this.textures = null;
@@ -305,6 +405,20 @@ export class NaviMumbaiRuntime implements GameRuntime {
     if (this.vehicleController) {
       this.vehicleController.fixedUpdate(dt, snapshot);
       this.physics.step(dt);
+
+      const t = this.vehicleController.body.translation();
+      const r = this.vehicleController.body.rotation();
+      this.tmpPosePos.set(t.x, t.y, t.z);
+      this.tmpPoseQuat.set(r.x, r.y, r.z, r.w);
+      this.tmpForward.set(0, 0, -1).applyQuaternion(this.tmpPoseQuat).normalize();
+
+      this.trafficManager?.update(dt, this.tmpPosePos);
+
+      this.streamTickCounter++;
+      if (this.streamTickCounter >= 15) {
+        this.streamTickCounter = 0;
+        this.streamManager?.update(this.tmpPosePos, this.tmpForward);
+      }
     }
   }
 
@@ -404,46 +518,6 @@ export class NaviMumbaiRuntime implements GameRuntime {
     body.castShadow = true;
     fallback.add(body);
     return fallback;
-  }
-
-  private findFirstMesh(root: THREE.Object3D): THREE.Mesh | null {
-    let found: THREE.Mesh | null = null;
-    root.traverse((child) => {
-      if (!found && child instanceof THREE.Mesh) {
-        found = child;
-      }
-    });
-    return found;
-  }
-
-  private async placeInstancedBollards(
-    sceneManager: SceneManager,
-    transforms: THREE.Matrix4[],
-  ): Promise<void> {
-    if (transforms.length === 0 || !this.assets.has("prop.bollard.nerul01")) {
-      return;
-    }
-    try {
-      const gltf = await this.assets.load<GLTF>("prop.bollard.nerul01");
-      const meshRef = this.findFirstMesh(gltf.scene);
-      if (!meshRef) {
-        return;
-      }
-      const instanced = new THREE.InstancedMesh(
-        meshRef.geometry,
-        meshRef.material,
-        transforms.length,
-      );
-      instanced.castShadow = true;
-      transforms.forEach((mat, idx) => {
-        instanced.setMatrixAt(idx, mat);
-      });
-      instanced.instanceMatrix.needsUpdate = true;
-      instanced.name = "nerul-instanced-bollards";
-      sceneManager.addStatic(instanced);
-    } catch {
-      // Optional street prop failure must not block runtime startup.
-    }
   }
 
   private isDisposed(): boolean {

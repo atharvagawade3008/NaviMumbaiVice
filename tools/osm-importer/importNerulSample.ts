@@ -4,10 +4,10 @@ import { fileURLToPath } from "node:url";
 import { parseOverpassToNerulSample, type OsmBounds, type OverpassResponse } from "./osmParser.ts";
 
 const NERUL_TEST_BOUNDS: OsmBounds = {
-  minLat: 19.03,
-  minLon: 73.014,
-  maxLat: 19.036,
-  maxLon: 73.021,
+  minLat: 19.026,
+  minLon: 73.01,
+  maxLat: 19.04,
+  maxLon: 73.026,
 };
 
 function buildOverpassQuery(bounds: OsmBounds): string {
