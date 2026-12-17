@@ -40,6 +40,7 @@ npm run dev
 ## Current Scope & Limitations (Phase 2.1)
 
 **Implemented:**
+
 - Dedicated Three.js + Rapier 3D runtime with 60 Hz fixed-step simulation loop.
 - Copernicus DEM GLO-90 terrain (`TerrainSampler` + `TerrainBuilder`) with Rapier `heightfield` collision.
 - Genuine multi-chunk Nerul streaming (`3 × 3` grid of 9 `500 m × 500 m` chunks in `public/districts/nerul/chunks/`) with SHA-256 & byte-size verification before JSON parsing.
@@ -49,6 +50,7 @@ npm run dev
 - Foundational road-graph AI traffic (`RoadGraph` + `TrafficManager`) integrated with chunk activation and unloading.
 
 **Not yet implemented (deferred to Phase 3+):**
+
 - Full survey-grade curb/lane polygon geometry (currently OSM centrelines with procedural width/sidewalk extrusion).
 - Multi-district transitions to Seawoods and CBD Belapur.
 - Traffic-signal phases and pedestrian AI.
