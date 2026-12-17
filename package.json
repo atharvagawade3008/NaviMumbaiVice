@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "validate:assets": "node tools/asset-validator/validateAssets.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

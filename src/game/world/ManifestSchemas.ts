@@ -89,9 +89,18 @@ export const AssetManifestListSchema = z
     }
   });
 
+export const ChunkPayloadSchema = z.object({
+  chunkId: z.string().min(1),
+  districtId: z.string().min(1),
+  roadCount: z.number().int().nonnegative(),
+  buildingCount: z.number().int().nonnegative(),
+  notes: z.string().optional(),
+});
+
 export type DistrictManifest = z.infer<typeof DistrictManifestSchema>;
 export type ChunkManifestRef = z.infer<typeof ChunkManifestRefSchema>;
 export type AssetManifestEntry = z.infer<typeof AssetManifestEntrySchema>;
+export type ChunkPayload = z.infer<typeof ChunkPayloadSchema>;
 
 export function parseDistrictManifest(raw: unknown): DistrictManifest {
   return DistrictManifestSchema.parse(raw);
@@ -99,4 +108,8 @@ export function parseDistrictManifest(raw: unknown): DistrictManifest {
 
 export function parseAssetManifestList(raw: unknown): AssetManifestEntry[] {
   return AssetManifestListSchema.parse(raw);
+}
+
+export function parseChunkPayload(raw: unknown): ChunkPayload {
+  return ChunkPayloadSchema.parse(raw);
 }

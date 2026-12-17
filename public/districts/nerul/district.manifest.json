@@ -28,8 +28,8 @@
       "priority": 1,
       "critical": true,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-      "estimatedBytes": 180
+      "contentHash": "sha256:444b2555ae14985527fb924ea87370f5565a8bb7d7639de5cb8e2becdd6e6354",
+      "estimatedBytes": 191
     }
   ],
   "sharedAssetIds": ["prop.bollard.nerul01"],

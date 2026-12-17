@@ -1,5 +1,5 @@
 import type { WorldBounds } from "../../shared/types.ts";
-import type { ChunkManifestRef } from "./ManifestSchemas.ts";
+import { parseChunkPayload, type ChunkManifestRef, type ChunkPayload } from "./ManifestSchemas.ts";
 
 export type ChunkState =
   | "unloaded"
@@ -17,14 +17,16 @@ export interface ChunkDataFetcher {
 }
 
 /**
- * Basic Phase 0 chunk lifecycle implementation with concurrent-load deduplication
- * and AbortSignal cancellation.
+ * Hardened chunk lifecycle with internal AbortController cancellation,
+ * Zod payload validation, safe disposal, and retry support.
  */
 export class BasicChunkRuntime {
   readonly chunkId: string;
   private currentState: ChunkState = "unloaded";
   private inFlightLoad: Promise<void> | null = null;
-  private payload: unknown = null;
+  private activeController: AbortController | null = null;
+  private payload: ChunkPayload | null = null;
+  private generation = 0;
   private readonly ref: ChunkManifestRef;
   private readonly fetcher: ChunkDataFetcher;
 
@@ -42,11 +44,11 @@ export class BasicChunkRuntime {
     return this.ref.bounds;
   }
 
-  getPayload(): unknown {
+  getPayload(): ChunkPayload | null {
     return this.payload;
   }
 
-  async load(signal?: AbortSignal): Promise<void> {
+  async load(externalSignal?: AbortSignal): Promise<void> {
     if (this.currentState === "ready" || this.currentState === "active") {
       return;
     }
@@ -54,29 +56,60 @@ export class BasicChunkRuntime {
       return this.inFlightLoad;
     }
 
+    const controller = new AbortController();
+    const myGeneration = this.generation;
+    this.activeController = controller;
+
+    const onExternalAbort = (): void => {
+      controller.abort();
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
     const loadPromise = (async () => {
       try {
         this.currentState = "requested";
-        if (signal?.aborted) {
+        if (this.isStale(myGeneration, controller.signal)) {
           throw new DOMException("Chunk load aborted", "AbortError");
         }
 
         this.currentState = "downloading";
-        const data = await this.fetcher.fetchChunk(this.ref.url, signal);
+        const data = await this.fetcher.fetchChunk(this.ref.url, controller.signal);
+        if (this.isStale(myGeneration, controller.signal)) {
+          throw new DOMException("Chunk load aborted during download", "AbortError");
+        }
 
         this.currentState = "validating";
-        if (data === null || typeof data !== "object") {
-          throw new Error(`Invalid chunk payload for ${this.chunkId}`);
+        const parsed = parseChunkPayload(data);
+        if (parsed.chunkId !== this.chunkId) {
+          throw new Error(
+            `Chunk ID mismatch: expected "${this.chunkId}", got "${parsed.chunkId}".`,
+          );
         }
 
         this.currentState = "parsing";
-        this.payload = data;
+        if (this.isStale(myGeneration, controller.signal)) {
+          throw new DOMException("Chunk load aborted before activation", "AbortError");
+        }
+
+        this.payload = parsed;
         this.currentState = "ready";
       } catch (err) {
-        this.currentState = "failed";
+        if (myGeneration === this.generation) {
+          this.currentState = "failed";
+        }
         throw err;
       } finally {
-        this.inFlightLoad = null;
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (this.activeController === controller) {
+          this.inFlightLoad = null;
+          this.activeController = null;
+        }
       }
     })();
 
@@ -92,15 +125,22 @@ export class BasicChunkRuntime {
   }
 
   deactivate(): void {
-    if (this.currentState !== "active") {
+    if (this.currentState !== "active" && this.currentState !== "ready") {
       throw new Error(`Cannot deactivate chunk ${this.chunkId} from state "${this.currentState}".`);
     }
     this.currentState = "dormant";
   }
 
   dispose(): void {
-    this.payload = null;
+    this.generation++;
+    this.activeController?.abort();
+    this.activeController = null;
     this.inFlightLoad = null;
+    this.payload = null;
     this.currentState = "unloaded";
+  }
+
+  private isStale(myGeneration: number, signal: AbortSignal): boolean {
+    return myGeneration !== this.generation || signal.aborted;
   }
 }

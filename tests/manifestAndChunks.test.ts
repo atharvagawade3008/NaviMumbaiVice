@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BasicChunkRuntime } from "../src/game/world/ChunkLifecycle.ts";
 import {
   parseAssetManifestList,
+  parseChunkPayload,
   parseDistrictManifest,
 } from "../src/game/world/ManifestSchemas.ts";
 
@@ -15,6 +16,17 @@ describe("ManifestSchemas", () => {
     const manifest = parseDistrictManifest(raw);
     expect(manifest.districtId).toBe("nerul");
     expect(manifest.chunks).toHaveLength(1);
+  });
+
+  it("validates the Nerul sample chunk payload", async () => {
+    const raw = JSON.parse(
+      await readFile(path.resolve("public/districts/nerul/chunks/nerul-chunk-00.json"), "utf8"),
+    ) as unknown;
+    const payload = parseChunkPayload(raw);
+    expect(payload.chunkId).toBe("nerul-chunk-00");
+    expect(payload.districtId).toBe("nerul");
+    expect(payload.roadCount).toBeGreaterThan(0);
+    expect(payload.buildingCount).toBeGreaterThan(0);
   });
 
   it("validates the shared asset manifest", async () => {
@@ -56,17 +68,25 @@ describe("BasicChunkRuntime", () => {
     critical: true,
     dependencies: [],
     contentHash: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    estimatedBytes: 128,
+    estimatedBytes: 180,
+  };
+
+  const validPayload = {
+    chunkId: "nerul-chunk-00",
+    districtId: "nerul",
+    roadCount: 238,
+    buildingCount: 275,
   };
 
   it("deduplicates concurrent loads and transitions through lifecycle states", async () => {
-    const fetchChunk = vi.fn().mockResolvedValue({ ok: true });
+    const fetchChunk = vi.fn().mockResolvedValue(validPayload);
     const chunk = new BasicChunkRuntime(sampleRef, { fetchChunk });
 
     expect(chunk.state).toBe("unloaded");
     await Promise.all([chunk.load(), chunk.load()]);
     expect(fetchChunk).toHaveBeenCalledTimes(1);
     expect(chunk.state).toBe("ready");
+    expect(chunk.getPayload()).toEqual(validPayload);
 
     chunk.activate();
     expect(chunk.state).toBe("active");
@@ -79,13 +99,112 @@ describe("BasicChunkRuntime", () => {
 
     chunk.dispose();
     expect(chunk.state).toBe("unloaded");
+    expect(chunk.getPayload()).toBeNull();
   });
 
-  it("enters failed state when chunk fetch rejects", async () => {
-    const fetchChunk = vi.fn().mockRejectedValue(new Error("Network offline"));
+  it("supports ready -> dormant and rejects invalid state transitions", async () => {
+    const chunk = new BasicChunkRuntime(sampleRef, {
+      fetchChunk: vi.fn().mockResolvedValue(validPayload),
+    });
+
+    expect(() => {
+      chunk.activate();
+    }).toThrow();
+    expect(() => {
+      chunk.deactivate();
+    }).toThrow();
+
+    await chunk.load();
+    chunk.deactivate();
+    expect(chunk.state).toBe("dormant");
+  });
+
+  it("rejects invalid chunk payloads and chunkId mismatches", async () => {
+    const badSchema = new BasicChunkRuntime(sampleRef, {
+      fetchChunk: vi.fn().mockResolvedValue({ ok: true }),
+    });
+    await expect(badSchema.load()).rejects.toThrow();
+    expect(badSchema.state).toBe("failed");
+
+    const wrongId = new BasicChunkRuntime(sampleRef, {
+      fetchChunk: vi.fn().mockResolvedValue({ ...validPayload, chunkId: "other-chunk" }),
+    });
+    await expect(wrongId.load()).rejects.toThrow(/Chunk ID mismatch/);
+    expect(wrongId.state).toBe("failed");
+  });
+
+  it("handles cancellation before and during download", async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+
+    const fetchSpy = vi.fn().mockResolvedValue(validPayload);
+    const chunk1 = new BasicChunkRuntime(sampleRef, { fetchChunk: fetchSpy });
+    await expect(chunk1.load(preAborted.signal)).rejects.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(chunk1.state).toBe("failed");
+
+    const duringController = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFetch: ((v: unknown) => void) | undefined;
+    const chunk2 = new BasicChunkRuntime(sampleRef, {
+      fetchChunk: (_url, signal) => {
+        capturedSignal = signal;
+        return new Promise((resolve) => {
+          resolveFetch = resolve;
+        });
+      },
+    });
+
+    const loadPromise = chunk2.load(duringController.signal);
+    duringController.abort();
+    expect(capturedSignal?.aborted).toBe(true);
+    if (resolveFetch) {
+      resolveFetch(validPayload);
+    }
+    await expect(loadPromise).rejects.toThrow();
+    expect(chunk2.state).toBe("failed");
+  });
+
+  it("prevents late responses from reactivating a disposed chunk and supports retry", async () => {
+    let resolveFetch: ((v: unknown) => void) | undefined;
+    let capturedSignal: AbortSignal | undefined;
+    const fetchChunk = vi.fn().mockImplementation((_url: string, signal?: AbortSignal) => {
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
+
+    const chunk = new BasicChunkRuntime(sampleRef, { fetchChunk });
+    const pending = chunk.load();
+    chunk.dispose();
+
+    expect(capturedSignal?.aborted).toBe(true);
+    if (resolveFetch) {
+      resolveFetch(validPayload);
+    }
+    await expect(pending).rejects.toThrow();
+    expect(chunk.state).toBe("unloaded");
+    expect(chunk.getPayload()).toBeNull();
+
+    // Retry after disposal
+    fetchChunk.mockResolvedValueOnce(validPayload);
+    await chunk.load();
+    expect(chunk.state).toBe("ready");
+  });
+
+  it("enters failed state on network failure and recovers on retry", async () => {
+    const fetchChunk = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Network offline"))
+      .mockResolvedValueOnce(validPayload);
+
     const chunk = new BasicChunkRuntime(sampleRef, { fetchChunk });
 
     await expect(chunk.load()).rejects.toThrow("Network offline");
     expect(chunk.state).toBe("failed");
+
+    await chunk.load();
+    expect(chunk.state).toBe("ready");
   });
 });

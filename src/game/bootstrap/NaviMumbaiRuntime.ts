@@ -88,68 +88,74 @@ export class NaviMumbaiRuntime implements GameRuntime {
     this.status = "starting";
     this.canvas = canvas;
 
-    this.callbacks.onLoadingProgress?.(10, "Initializing WebGL renderer...");
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer = renderer;
+    try {
+      this.callbacks.onLoadingProgress?.(10, "Initializing WebGL renderer...");
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer = renderer;
 
-    const sceneManager = new SceneManager();
-    this.sceneManager = sceneManager;
+      const sceneManager = new SceneManager();
+      this.sceneManager = sceneManager;
 
-    const width = canvas.clientWidth || window.innerWidth;
-    const height = canvas.clientHeight || window.innerHeight;
-    const camera = new THREE.PerspectiveCamera(65, width / Math.max(1, height), 0.1, 800);
-    this.camera = camera;
+      const width = canvas.clientWidth || window.innerWidth;
+      const height = canvas.clientHeight || window.innerHeight;
+      const camera = new THREE.PerspectiveCamera(65, width / Math.max(1, height), 0.1, 800);
+      this.camera = camera;
 
-    this.setupLighting(sceneManager.scene);
+      this.setupLighting(sceneManager.scene);
 
-    this.callbacks.onLoadingProgress?.(30, "Initializing Rapier 3D physics...");
-    await this.physics.init();
-    if (this.isDisposed()) {
-      return;
+      this.callbacks.onLoadingProgress?.(30, "Initializing Rapier 3D physics...");
+      await this.physics.init();
+      if (this.isDisposed()) {
+        return;
+      }
+
+      this.callbacks.onLoadingProgress?.(50, "Loading shared asset manifest...");
+      await this.loadSharedManifestAndAssets();
+      if (this.isDisposed()) {
+        return;
+      }
+
+      this.callbacks.onLoadingProgress?.(75, "Building Nerul geographic environment...");
+      const textures = createEnvironmentTextures();
+      this.textures = textures;
+      const nerulWorld = buildNerulWorld(textures);
+      this.spawnTransform = nerulWorld.spawn;
+      sceneManager.addStatic(nerulWorld.worldGroup);
+      this.physics.addBuildingColliders(nerulWorld.buildingColliders);
+      await this.placeInstancedBollards(sceneManager, nerulWorld.bollardTransforms);
+      if (this.isDisposed()) {
+        return;
+      }
+
+      this.callbacks.onLoadingProgress?.(90, "Spawning player vehicle...");
+      this.vehicleController = new VehicleController(this.physics, this.spawnTransform);
+      this.vehicleRoot = await this.createVehicleVisual();
+      sceneManager.addDynamic(this.vehicleRoot);
+
+      this.applyQualityPreset();
+
+      canvas.addEventListener("webglcontextlost", this.handleContextLost);
+      window.addEventListener("resize", this.handleResize);
+      this.handleResize();
+
+      this.input.attach(window);
+      this.cameraRig.reset();
+      this.loop.resetClock();
+      this.status = "running";
+      this.callbacks.onLoadingProgress?.(100, "Ready");
+      this.scheduleNextFrame();
+    } catch (err) {
+      await this.dispose();
+      this.status = "error";
+      throw err;
     }
-
-    this.callbacks.onLoadingProgress?.(50, "Loading shared asset manifest...");
-    await this.loadSharedManifestAndAssets();
-    if (this.isDisposed()) {
-      return;
-    }
-
-    this.callbacks.onLoadingProgress?.(75, "Building Nerul geographic environment...");
-    const textures = createEnvironmentTextures();
-    this.textures = textures;
-    const nerulWorld = buildNerulWorld(textures);
-    this.spawnTransform = nerulWorld.spawn;
-    sceneManager.addStatic(nerulWorld.worldGroup);
-    this.physics.addBuildingColliders(nerulWorld.buildingColliders);
-    await this.placeInstancedBollards(sceneManager, nerulWorld.bollardTransforms);
-    if (this.isDisposed()) {
-      return;
-    }
-
-    this.callbacks.onLoadingProgress?.(90, "Spawning player vehicle...");
-    this.vehicleController = new VehicleController(this.physics, this.spawnTransform);
-    this.vehicleRoot = await this.createVehicleVisual();
-    sceneManager.addDynamic(this.vehicleRoot);
-
-    this.applyQualityPreset();
-
-    canvas.addEventListener("webglcontextlost", this.handleContextLost);
-    window.addEventListener("resize", this.handleResize);
-    this.handleResize();
-
-    this.input.attach(window);
-    this.cameraRig.reset();
-    this.loop.resetClock();
-    this.status = "running";
-    this.callbacks.onLoadingProgress?.(100, "Ready");
-    this.scheduleNextFrame();
   }
 
   pause(): void {
@@ -211,14 +217,19 @@ export class NaviMumbaiRuntime implements GameRuntime {
   }
 
   async dispose(): Promise<void> {
+    if (this.status === "disposed") {
+      return;
+    }
     this.status = "disposed";
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
 
-    this.input.detach(window);
-    window.removeEventListener("resize", this.handleResize);
+    if (typeof window !== "undefined") {
+      this.input.detach(window);
+      window.removeEventListener("resize", this.handleResize);
+    }
     if (this.canvas) {
       this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
     }
