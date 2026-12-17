@@ -1,7 +1,6 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import nerulSampleData from "../../data/nerul-sample/nerul-osm-sample.json";
 import type { WorldBounds } from "../../shared/types.ts";
 import type { AssetRegistry } from "../core/AssetRegistry.ts";
 import type { TerrainSampler } from "../geography/TerrainSampler.ts";
@@ -12,23 +11,19 @@ import {
   buildChunkBuildings,
   createSharedBuildingMaterials,
   type BuildingMaterials,
-  type WorldBuildingData,
 } from "./BuildingBuilder.ts";
-import { BasicChunkRuntime, type ChunkDataFetcher } from "./ChunkLifecycle.ts";
+import { BasicChunkRuntime, httpChunkFetcher, type ChunkDataFetcher } from "./ChunkLifecycle.ts";
 import type { ChunkManifestRef, DistrictManifest } from "./ManifestSchemas.ts";
+import type { SpawnTransform } from "./NerulWorldBuilder.ts";
 import { buildChunkProps } from "./PropBuilder.ts";
 import {
   buildChunkRoads,
   createSharedRoadMaterials,
+  isDrivableHighway,
   type RoadMaterials,
   type WorldRoadData,
 } from "./RoadBuilder.ts";
 import { buildTerrainChunk } from "./TerrainBuilder.ts";
-
-interface OsmDatasetShape {
-  roads: WorldRoadData[];
-  buildings: WorldBuildingData[];
-}
 
 export interface StreamManagerOptions {
   loadRadiusMeters?: number;
@@ -37,6 +32,8 @@ export interface StreamManagerOptions {
   lodDistanceMeters?: number;
   maxConcurrentLoads?: number;
   fetcher?: ChunkDataFetcher;
+  onChunkActivated?: (chunkId: string, bounds: WorldBounds, roads: WorldRoadData[]) => void;
+  onChunkUnloaded?: (chunkId: string, remainingActiveBounds: WorldBounds[]) => void;
 }
 
 interface ManagedChunk {
@@ -64,20 +61,10 @@ function disposeGeometriesOnly(root: THREE.Object3D): void {
   });
 }
 
-const defaultFetcher: ChunkDataFetcher = {
-  async fetchChunk(url: string, signal?: AbortSignal): Promise<unknown> {
-    const res = await fetch(url, { signal });
-    if (!res.ok) {
-      throw new Error(`Failed to fetch chunk ${url}: ${String(res.status)}`);
-    }
-    return (await res.json()) as unknown;
-  },
-};
-
 /**
  * Player-position and direction-prioritized multi-chunk streaming manager.
- * Coordinates BasicChunkRuntime, shared GPU materials, terrain/road/building/prop generation,
- * and Rapier heightfield + building collider lifecycles.
+ * Builds terrain, roads, buildings, and props exclusively from each chunk's
+ * verified payload, and coordinates Rapier collider + traffic lifecycles.
  */
 export class WorldStreamManager {
   private readonly sampler: TerrainSampler;
@@ -85,6 +72,15 @@ export class WorldStreamManager {
   private readonly physics: PhysicsWorld;
   private readonly assets: AssetRegistry;
   private readonly fetcher: ChunkDataFetcher;
+  private readonly onChunkActivated?: (
+    chunkId: string,
+    bounds: WorldBounds,
+    roads: WorldRoadData[],
+  ) => void;
+  private readonly onChunkUnloaded?: (
+    chunkId: string,
+    remainingActiveBounds: WorldBounds[],
+  ) => void;
 
   private readonly loadRadiusSq: number;
   private readonly unloadRadiusSq: number;
@@ -113,7 +109,9 @@ export class WorldStreamManager {
     this.sceneManager = sceneManager;
     this.physics = physics;
     this.assets = assets;
-    this.fetcher = options.fetcher ?? defaultFetcher;
+    this.fetcher = options.fetcher ?? httpChunkFetcher;
+    this.onChunkActivated = options.onChunkActivated;
+    this.onChunkUnloaded = options.onChunkUnloaded;
 
     const loadRadius = options.loadRadiusMeters ?? 650;
     const unloadRadius = options.unloadRadiusMeters ?? 950;
@@ -152,6 +150,16 @@ export class WorldStreamManager {
     return active;
   }
 
+  getActiveBounds(): WorldBounds[] {
+    const bounds: WorldBounds[] = [];
+    for (const rec of this.chunks.values()) {
+      if (rec.runtime.state === "active") {
+        bounds.push(rec.ref.bounds);
+      }
+    }
+    return bounds;
+  }
+
   getActiveChunkCount(): number {
     let count = 0;
     for (const rec of this.chunks.values()) {
@@ -163,8 +171,53 @@ export class WorldStreamManager {
   }
 
   /**
-   * Synchronously ensures the immediate chunk under the initial spawn is loaded and active.
+   * Computes a road-aligned spawn transform from the currently loaded chunks.
    */
+  getSpawnTransform(nearX = 0, nearZ = 0): SpawnTransform {
+    let bestDist = Infinity;
+    let bestSpawn: SpawnTransform = {
+      x: nearX,
+      y: this.sampler.sampleHeight(nearX, nearZ) + 0.6,
+      z: nearZ,
+      yaw: 0,
+    };
+
+    for (const rec of this.chunks.values()) {
+      const payload = rec.runtime.getPayload();
+      if (!payload) {
+        continue;
+      }
+      for (const road of payload.roads) {
+        if (!isDrivableHighway(road.highwayType)) {
+          continue;
+        }
+        for (let i = 0; i < road.points.length - 1; i++) {
+          const a = road.points[i];
+          const b = road.points[i + 1];
+          if (!a || !b) {
+            continue;
+          }
+          const midX = (a.x + b.x) * 0.5;
+          const midZ = (a.z + b.z) * 0.5;
+          const dist = Math.hypot(midX - nearX, midZ - nearZ);
+          if (dist < bestDist) {
+            bestDist = dist;
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            bestSpawn = {
+              x: midX,
+              y: this.sampler.sampleHeight(midX, midZ) + 0.6,
+              z: midZ,
+              yaw: Math.atan2(-dx, -dz),
+            };
+          }
+        }
+      }
+    }
+
+    return bestSpawn;
+  }
+
   async loadInitialChunks(spawnPos: THREE.Vector3): Promise<void> {
     const candidates = this.rankChunks(spawnPos, new THREE.Vector3(0, 0, -1));
     const initial = candidates.filter((c) => c.distSq <= this.loadRadiusSq).slice(0, 4);
@@ -180,10 +233,8 @@ export class WorldStreamManager {
 
     // 1. Unload distant chunks
     for (const { chunk, distSq } of ranked) {
-      if (distSq > this.unloadRadiusSq) {
-        if (chunk.runtime.state !== "unloaded") {
-          this.unloadChunk(chunk);
-        }
+      if (distSq > this.unloadRadiusSq && chunk.runtime.state !== "unloaded") {
+        this.unloadChunk(chunk);
       }
     }
 
@@ -229,7 +280,6 @@ export class WorldStreamManager {
       const toChunkZ = cz - playerPos.z;
       const len = Math.hypot(toChunkX, toChunkZ) || 1;
       const dot = (toChunkX / len) * playerForward.x + (toChunkZ / len) * playerForward.z;
-      // Forward chunks get up to a 150m priority boost
       const score = Math.sqrt(distSq) - Math.max(0, dot) * 150;
       ranked.push({ chunk, distSq, score });
     }
@@ -253,7 +303,11 @@ export class WorldStreamManager {
         return;
       }
 
-      const dataset = nerulSampleData as OsmDatasetShape;
+      const payload = chunk.runtime.getPayload();
+      if (!payload) {
+        return;
+      }
+
       const bounds = chunk.ref.bounds;
       const group = new THREE.Group();
       group.name = `streamed-${chunk.ref.chunkId}`;
@@ -269,14 +323,14 @@ export class WorldStreamManager {
       const terrainBody = this.physics.addTerrainHeightfield(terrain.heightfield);
       chunk.rigidBodies.push(terrainBody);
 
-      // 2. Classified Roads
-      const roadsGroup = buildChunkRoads(dataset.roads, bounds, this.sampler, this.roadMats);
+      // 2. Classified Roads from chunk payload
+      const roadsGroup = buildChunkRoads(payload.roads, bounds, this.sampler, this.roadMats);
       group.add(roadsGroup);
 
-      // 3. Buildings + Colliders
+      // 3. Buildings + Colliders from chunk payload
       const { lod, colliders } = buildChunkBuildings(
-        dataset.buildings,
-        dataset.roads,
+        payload.buildings,
+        payload.roads,
         bounds,
         this.sampler,
         this.buildingMats,
@@ -286,9 +340,9 @@ export class WorldStreamManager {
       const bldgBodies = this.physics.addBuildingColliders(colliders);
       chunk.rigidBodies.push(...bldgBodies);
 
-      // 4. Instanced Props
+      // 4. Instanced Props from chunk payload
       const { group: propGroup, bollardMatrices } = buildChunkProps(
-        dataset.roads,
+        payload.roads,
         colliders,
         bounds,
         this.sampler,
@@ -309,6 +363,7 @@ export class WorldStreamManager {
       chunk.group = group;
       this.sceneManager.addStatic(group);
       chunk.runtime.activate();
+      this.onChunkActivated?.(chunk.ref.chunkId, bounds, payload.roads);
     } catch {
       // Failed chunks remain in "failed" or "unloaded" state without crashing the runtime.
     } finally {
@@ -363,6 +418,8 @@ export class WorldStreamManager {
     chunk.controller?.abort();
     chunk.controller = null;
 
+    const wasActive = chunk.runtime.state === "active";
+
     if (chunk.group) {
       this.sceneManager.staticLayer.remove(chunk.group);
       disposeGeometriesOnly(chunk.group);
@@ -375,5 +432,9 @@ export class WorldStreamManager {
     chunk.rigidBodies = [];
 
     chunk.runtime.dispose();
+
+    if (wasActive) {
+      this.onChunkUnloaded?.(chunk.ref.chunkId, this.getActiveBounds());
+    }
   }
 }

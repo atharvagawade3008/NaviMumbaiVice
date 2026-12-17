@@ -25,4 +25,4 @@
 - Roads missing `name` tag: **729**
 - Roads missing `lanes` tag: **828**
 - Road geometries are OSM centrelines, not full lane/curb polygons.
-- Elevation is flat (0 m) pending terrain/DEM integration.
+- Elevation is supplied separately by `nerul-dem.json` (Copernicus DEM GLO-90, 100 m grid) with 0 m fallback when unavailable.

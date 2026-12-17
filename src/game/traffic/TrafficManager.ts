@@ -84,6 +84,78 @@ export class TrafficManager {
     return this.agents;
   }
 
+  spawnInChunk(chunkId: string, bounds: WorldBounds, maxPerChunk = 4): number {
+    if (this.disposed || this.agents.length >= this.targetDensityCount) {
+      return 0;
+    }
+    const chunkEdges = this.graph.getEdgesForChunk(chunkId).filter((e) => e.lengthMeters >= 15);
+    const candidateEdges =
+      chunkEdges.length > 0
+        ? chunkEdges
+        : this.graph.getEdgesInBounds(bounds).filter((e) => e.lengthMeters >= 15);
+
+    if (candidateEdges.length === 0) {
+      return 0;
+    }
+
+    let spawned = 0;
+    let attempts = 0;
+    while (
+      this.agents.length < this.targetDensityCount &&
+      spawned < maxPerChunk &&
+      attempts < maxPerChunk * 4
+    ) {
+      attempts++;
+      const edgeIdx = Math.floor(this.nextRandom() * candidateEdges.length);
+      const edge = candidateEdges[edgeIdx];
+      if (!edge) {
+        continue;
+      }
+
+      // Avoid spawning duplicate/overlapping vehicles on the same edge
+      if (this.agents.some((a) => a.edgeId === edge.id)) {
+        continue;
+      }
+
+      const dist = edge.lengthMeters * 0.25;
+      const agent: TrafficAgent = {
+        id: this.nextAgentId++,
+        edgeId: edge.id,
+        distanceAlongEdge: dist,
+        speedMs: edge.speedLimitMs * 0.7,
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        colorIndex: this.nextAgentId % TRAFFIC_COLORS.length,
+      };
+      this.updateAgentPose(agent, edge);
+      this.agents.push(agent);
+      spawned++;
+    }
+
+    this.syncInstancedMesh();
+    return spawned;
+  }
+
+  cleanupForChunk(chunkId: string, activeBoundsList: WorldBounds[]): void {
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const agent = this.agents[i];
+      if (!agent) {
+        continue;
+      }
+      const edge = this.graph.getEdge(agent.edgeId);
+      const belongsToUnloadedChunk = !edge || edge.chunkId === chunkId;
+      const insideActiveBounds = activeBoundsList.some(
+        (b) => agent.x >= b.minX && agent.x <= b.maxX && agent.z >= b.minZ && agent.z <= b.maxZ,
+      );
+      if (belongsToUnloadedChunk || !insideActiveBounds) {
+        this.agents.splice(i, 1);
+      }
+    }
+    this.syncInstancedMesh();
+  }
+
   spawnInBounds(bounds: WorldBounds, count = this.targetDensityCount): number {
     if (this.disposed) {
       return 0;

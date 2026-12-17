@@ -11,6 +11,7 @@ export interface RoadGraphNode {
 
 export interface RoadGraphEdge {
   id: string;
+  chunkId: string;
   osmId: number;
   fromNodeId: string;
   toNodeId: string;
@@ -32,13 +33,13 @@ function getSpeedLimitMs(highwayType: string): number {
   switch (highwayType) {
     case "trunk":
     case "primary":
-      return 14.0; // ~50 km/h
+      return 14.0;
     case "secondary":
-      return 11.5; // ~41 km/h
+      return 11.5;
     case "tertiary":
-      return 9.5; // ~34 km/h
+      return 9.5;
     default:
-      return 7.5; // ~27 km/h
+      return 7.5;
   }
 }
 
@@ -47,14 +48,27 @@ function makeNodeId(x: number, z: number): string {
 }
 
 /**
- * Directed road graph built from OSM drivable road centrelines and shared junction nodes.
+ * Directed road graph built incrementally from streamed chunk road centrelines
+ * and shared junction nodes, supporting chunk addition and removal.
  */
 export class RoadGraph {
   private readonly nodes = new Map<string, RoadGraphNode>();
   private readonly edges = new Map<string, RoadGraphEdge>();
+  private readonly chunkEdgeIds = new Map<string, string[]>();
+  private edgeSeq = 0;
 
-  constructor(roads: WorldRoadData[]) {
-    let edgeSeq = 0;
+  constructor(initialRoads: WorldRoadData[] = []) {
+    if (initialRoads.length > 0) {
+      this.addChunkRoads("__initial__", initialRoads);
+    }
+  }
+
+  addChunkRoads(chunkId: string, roads: WorldRoadData[]): void {
+    if (this.chunkEdgeIds.has(chunkId)) {
+      this.removeChunkRoads(chunkId);
+    }
+
+    const addedIds: string[] = [];
 
     for (const road of roads) {
       if (!isDrivableHighway(road.highwayType) || road.points.length < 2) {
@@ -86,9 +100,10 @@ export class RoadGraph {
         const nodeA = this.getOrCreateNode(a.x, a.z);
         const nodeB = this.getOrCreateNode(b.x, b.z);
 
-        const fwdId = `e-${String(edgeSeq++)}`;
+        const fwdId = `e-${String(this.edgeSeq++)}`;
         const fwdEdge: RoadGraphEdge = {
           id: fwdId,
+          chunkId,
           osmId: road.osmId,
           fromNodeId: nodeA.id,
           toNodeId: nodeB.id,
@@ -102,11 +117,13 @@ export class RoadGraph {
         this.edges.set(fwdId, fwdEdge);
         nodeA.outgoingEdgeIds.push(fwdId);
         nodeB.incomingEdgeIds.push(fwdId);
+        addedIds.push(fwdId);
 
         if (!isOneway) {
-          const revId = `e-${String(edgeSeq++)}`;
+          const revId = `e-${String(this.edgeSeq++)}`;
           const revEdge: RoadGraphEdge = {
             id: revId,
+            chunkId,
             osmId: road.osmId,
             fromNodeId: nodeB.id,
             toNodeId: nodeA.id,
@@ -120,9 +137,45 @@ export class RoadGraph {
           this.edges.set(revId, revEdge);
           nodeB.outgoingEdgeIds.push(revId);
           nodeA.incomingEdgeIds.push(revId);
+          addedIds.push(revId);
         }
       }
     }
+
+    this.chunkEdgeIds.set(chunkId, addedIds);
+  }
+
+  removeChunkRoads(chunkId: string): void {
+    const edgeIds = this.chunkEdgeIds.get(chunkId);
+    if (!edgeIds) {
+      return;
+    }
+
+    for (const edgeId of edgeIds) {
+      const edge = this.edges.get(edgeId);
+      if (!edge) {
+        continue;
+      }
+      this.edges.delete(edgeId);
+
+      const fromNode = this.nodes.get(edge.fromNodeId);
+      if (fromNode) {
+        fromNode.outgoingEdgeIds = fromNode.outgoingEdgeIds.filter((id) => id !== edgeId);
+        if (fromNode.outgoingEdgeIds.length === 0 && fromNode.incomingEdgeIds.length === 0) {
+          this.nodes.delete(fromNode.id);
+        }
+      }
+
+      const toNode = this.nodes.get(edge.toNodeId);
+      if (toNode) {
+        toNode.incomingEdgeIds = toNode.incomingEdgeIds.filter((id) => id !== edgeId);
+        if (toNode.outgoingEdgeIds.length === 0 && toNode.incomingEdgeIds.length === 0) {
+          this.nodes.delete(toNode.id);
+        }
+      }
+    }
+
+    this.chunkEdgeIds.delete(chunkId);
   }
 
   getNode(id: string): RoadGraphNode | undefined {
@@ -159,6 +212,21 @@ export class RoadGraph {
         from.z >= bounds.minZ &&
         from.z <= bounds.maxZ
       ) {
+        result.push(edge);
+      }
+    }
+    return result;
+  }
+
+  getEdgesForChunk(chunkId: string): RoadGraphEdge[] {
+    const ids = this.chunkEdgeIds.get(chunkId);
+    if (!ids) {
+      return [];
+    }
+    const result: RoadGraphEdge[] = [];
+    for (const id of ids) {
+      const edge = this.edges.get(id);
+      if (edge) {
         result.push(edge);
       }
     }

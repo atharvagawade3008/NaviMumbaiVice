@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import nerulSampleData from "../../data/nerul-sample/nerul-osm-sample.json";
 import type {
   CameraMode,
   GameRuntime,
@@ -25,7 +24,6 @@ import { TrafficManager } from "../traffic/TrafficManager.ts";
 import { VehicleController } from "../vehicles/VehicleController.ts";
 import { parseDistrictManifest } from "../world/ManifestSchemas.ts";
 import type { SpawnTransform } from "../world/NerulWorldBuilder.ts";
-import { isDrivableHighway, type WorldRoadData } from "../world/RoadBuilder.ts";
 import { WorldStreamManager } from "../world/WorldStreamManager.ts";
 
 export interface RuntimeCallbacks {
@@ -33,40 +31,6 @@ export interface RuntimeCallbacks {
   onCameraModeChanged?: (mode: CameraMode) => void;
   onLoadingProgress?: (percent: number, stage: string) => void;
   onContextLost?: (reason: string) => void;
-}
-
-function findSpawnOnNerulRoad(roads: WorldRoadData[], sampler: TerrainSampler): SpawnTransform {
-  let bestDist = Infinity;
-  let bestSpawn: SpawnTransform = { x: 0, y: sampler.sampleHeight(0, 0) + 0.6, z: 0, yaw: 0 };
-
-  for (const road of roads) {
-    if (!isDrivableHighway(road.highwayType)) {
-      continue;
-    }
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const a = road.points[i];
-      const b = road.points[i + 1];
-      if (!a || !b) {
-        continue;
-      }
-      const midX = (a.x + b.x) * 0.5;
-      const midZ = (a.z + b.z) * 0.5;
-      const dist = Math.hypot(midX, midZ);
-      if (dist < bestDist) {
-        bestDist = dist;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        bestSpawn = {
-          x: midX,
-          y: sampler.sampleHeight(midX, midZ) + 0.6,
-          z: midZ,
-          yaw: Math.atan2(-dx, -dz),
-        };
-      }
-    }
-  }
-
-  return bestSpawn;
 }
 
 function getTrafficDensityForPreset(preset: QualityPreset): number {
@@ -189,11 +153,18 @@ export class NaviMumbaiRuntime implements GameRuntime {
       }
 
       const sampler = new TerrainSampler();
-      const dataset = nerulSampleData as { roads: WorldRoadData[] };
-      this.spawnTransform = findSpawnOnNerulRoad(dataset.roads, sampler);
-
       const textures = createEnvironmentTextures();
       this.textures = textures;
+
+      const roadGraph = new RoadGraph();
+      const traffic = new TrafficManager(
+        roadGraph,
+        sampler,
+        sceneManager,
+        20,
+        getTrafficDensityForPreset(this.qualityPreset),
+      );
+      this.trafficManager = traffic;
 
       const streamManager = new WorldStreamManager(
         districtManifest,
@@ -205,29 +176,26 @@ export class NaviMumbaiRuntime implements GameRuntime {
         {
           terrainSegments: this.qualityPreset === "low" ? 14 : 22,
           lodDistanceMeters: this.qualityPreset === "low" ? 500 : 750,
+          onChunkActivated: (chunkId, bounds, roads) => {
+            roadGraph.addChunkRoads(chunkId, roads);
+            traffic.spawnInChunk(chunkId, bounds, 4);
+          },
+          onChunkUnloaded: (chunkId, remainingBounds) => {
+            traffic.cleanupForChunk(chunkId, remainingBounds);
+            roadGraph.removeChunkRoads(chunkId);
+          },
         },
       );
       this.streamManager = streamManager;
-      await streamManager.loadInitialChunks(
-        new THREE.Vector3(this.spawnTransform.x, this.spawnTransform.y, this.spawnTransform.z),
-      );
+
+      await streamManager.loadInitialChunks(new THREE.Vector3(0, 0, 0));
       if (this.isDisposed()) {
         return;
       }
 
-      this.callbacks.onLoadingProgress?.(82, "Initializing Nerul road traffic...");
-      const roadGraph = new RoadGraph(dataset.roads);
-      const traffic = new TrafficManager(
-        roadGraph,
-        sampler,
-        sceneManager,
-        20,
-        getTrafficDensityForPreset(this.qualityPreset),
-      );
-      traffic.spawnInBounds({ minX: -300, minZ: -300, maxX: 300, maxZ: 300 });
-      this.trafficManager = traffic;
+      this.spawnTransform = streamManager.getSpawnTransform(0, 0);
 
-      this.callbacks.onLoadingProgress?.(92, "Spawning player vehicle...");
+      this.callbacks.onLoadingProgress?.(90, "Spawning player vehicle...");
       this.vehicleController = new VehicleController(this.physics, this.spawnTransform);
       this.vehicleRoot = await this.createVehicleVisual();
       sceneManager.addDynamic(this.vehicleRoot);

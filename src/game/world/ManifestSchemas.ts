@@ -89,11 +89,36 @@ export const AssetManifestListSchema = z
     }
   });
 
+export const LocalPoint2DSchema = z.object({
+  x: z.number(),
+  z: z.number(),
+});
+
+export const ChunkRoadSchema = z.object({
+  osmId: z.number().int(),
+  highwayType: z.string().min(1),
+  name: z.string().nullable(),
+  lanes: z.number().int().positive().nullable(),
+  oneway: z.boolean().optional(),
+  points: z.array(LocalPoint2DSchema).min(2),
+});
+
+export const ChunkBuildingSchema = z.object({
+  osmId: z.number().int(),
+  buildingType: z.string().min(1),
+  name: z.string().nullable(),
+  heightMeters: z.number().positive(),
+  heightInferred: z.boolean(),
+  footprint: z.array(LocalPoint2DSchema).min(3),
+});
+
 export const ChunkPayloadSchema = z.object({
   chunkId: z.string().min(1),
   districtId: z.string().min(1),
   roadCount: z.number().int().nonnegative(),
   buildingCount: z.number().int().nonnegative(),
+  roads: z.array(ChunkRoadSchema),
+  buildings: z.array(ChunkBuildingSchema),
   notes: z.string().optional(),
 });
 

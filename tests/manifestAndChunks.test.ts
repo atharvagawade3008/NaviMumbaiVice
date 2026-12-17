@@ -1,12 +1,19 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { computeSha256Hash } from "../src/game/core/AssetRegistry.ts";
 import { BasicChunkRuntime } from "../src/game/world/ChunkLifecycle.ts";
 import {
   parseAssetManifestList,
   parseChunkPayload,
   parseDistrictManifest,
 } from "../src/game/world/ManifestSchemas.ts";
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
 
 describe("ManifestSchemas", () => {
   it("validates the Nerul sample district manifest", async () => {
@@ -18,15 +25,15 @@ describe("ManifestSchemas", () => {
     expect(manifest.chunks).toHaveLength(9);
   });
 
-  it("validates the Nerul sample chunk payload", async () => {
+  it("validates a real geographical Nerul chunk payload", async () => {
     const raw = JSON.parse(
       await readFile(path.resolve("public/districts/nerul/chunks/nerul-chunk-1-1.json"), "utf8"),
     ) as unknown;
     const payload = parseChunkPayload(raw);
     expect(payload.chunkId).toBe("nerul-chunk-1-1");
     expect(payload.districtId).toBe("nerul");
-    expect(payload.roadCount).toBeGreaterThan(0);
-    expect(payload.buildingCount).toBeGreaterThan(0);
+    expect(payload.roads.length).toBeGreaterThan(0);
+    expect(payload.buildings.length).toBeGreaterThan(0);
   });
 
   it("validates the shared asset manifest", async () => {
@@ -59,11 +66,45 @@ describe("ManifestSchemas", () => {
 });
 
 describe("BasicChunkRuntime", () => {
+  const validPayload = {
+    chunkId: "nerul-chunk-1-1",
+    districtId: "nerul",
+    roadCount: 1,
+    buildingCount: 1,
+    roads: [
+      {
+        osmId: 101,
+        highwayType: "residential",
+        name: "Test Road",
+        lanes: 2,
+        oneway: false,
+        points: [
+          { x: -10, z: -10 },
+          { x: 10, z: 10 },
+        ],
+      },
+    ],
+    buildings: [
+      {
+        osmId: 201,
+        buildingType: "apartments",
+        name: null,
+        heightMeters: 12,
+        heightInferred: true,
+        footprint: [
+          { x: 20, z: 20 },
+          { x: 30, z: 20 },
+          { x: 30, z: 30 },
+        ],
+      },
+    ],
+  };
+
   const sampleRef = {
-    chunkId: "nerul-chunk-00",
-    url: "/districts/nerul/chunks/nerul-chunk-00.json",
-    bounds: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
-    lodLevels: [0],
+    chunkId: "nerul-chunk-1-1",
+    url: "/districts/nerul/chunks/nerul-chunk-1-1.json",
+    bounds: { minX: -250, minZ: -250, maxX: 250, maxZ: 250 },
+    lodLevels: [0, 1],
     priority: 1,
     critical: true,
     dependencies: [],
@@ -71,12 +112,43 @@ describe("BasicChunkRuntime", () => {
     estimatedBytes: 180,
   };
 
-  const validPayload = {
-    chunkId: "nerul-chunk-00",
-    districtId: "nerul",
-    roadCount: 238,
-    buildingCount: 275,
-  };
+  it("verifies real chunk byte size and SHA-256 hash when using fetchChunkBytes", async () => {
+    const rawBytes = await readFile(
+      path.resolve("public/districts/nerul/chunks/nerul-chunk-1-1.json"),
+    );
+    const ab = toArrayBuffer(rawBytes);
+    const realHash = await computeSha256Hash(ab);
+
+    const realRef = {
+      ...sampleRef,
+      estimatedBytes: rawBytes.byteLength,
+      contentHash: realHash,
+    };
+
+    const chunk = new BasicChunkRuntime(realRef, {
+      fetchChunkBytes: vi.fn().mockResolvedValue(ab),
+    });
+
+    await chunk.load();
+    expect(chunk.state).toBe("ready");
+    expect(chunk.getPayload()?.roads.length).toBeGreaterThan(0);
+
+    // Tampered hash must fail
+    const badHashChunk = new BasicChunkRuntime(
+      { ...realRef, contentHash: `sha256:${"a".repeat(64)}` },
+      { fetchChunkBytes: vi.fn().mockResolvedValue(ab) },
+    );
+    await expect(badHashChunk.load()).rejects.toThrow(/SHA-256 mismatch/);
+    expect(badHashChunk.state).toBe("failed");
+
+    // Wrong byte size must fail
+    const badSizeChunk = new BasicChunkRuntime(
+      { ...realRef, estimatedBytes: rawBytes.byteLength + 10 },
+      { fetchChunkBytes: vi.fn().mockResolvedValue(ab) },
+    );
+    await expect(badSizeChunk.load()).rejects.toThrow(/byte size mismatch/);
+    expect(badSizeChunk.state).toBe("failed");
+  });
 
   it("deduplicates concurrent loads and transitions through lifecycle states", async () => {
     const fetchChunk = vi.fn().mockResolvedValue(validPayload);
@@ -187,7 +259,6 @@ describe("BasicChunkRuntime", () => {
     expect(chunk.state).toBe("unloaded");
     expect(chunk.getPayload()).toBeNull();
 
-    // Retry after disposal
     fetchChunk.mockResolvedValueOnce(validPayload);
     await chunk.load();
     expect(chunk.state).toBe("ready");

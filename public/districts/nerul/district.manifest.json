@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "districtId": "nerul",
-  "displayName": "Nerul (Phase 2 Multi-Chunk)",
-  "districtVersion": "0.2.0-phase2",
+  "displayName": "Nerul (Phase 2.1 Streamed)",
+  "districtVersion": "0.2.1-phase2.1",
   "coordinateSystem": "EPSG:32643",
   "worldOrigin": {
     "longitude": 73.017,
@@ -28,8 +28,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:b3baf24191e81a2d7ac6568662c0a2ee3b99582a94f19accdd4363b1c39e2579",
-      "estimatedBytes": 179
+      "contentHash": "sha256:b5509576b2516bd57403a196538748594fe68263dfa3b64ce88c0b86888d7f16",
+      "estimatedBytes": 78713
     },
     {
       "chunkId": "nerul-chunk-1-0",
@@ -44,8 +44,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:89c1763d63db4c30d0c5dde6d7280cf02f52c0ff7dbc95d45324ac6d56f625ab",
-      "estimatedBytes": 178
+      "contentHash": "sha256:687b04925e128d3c89686f2c390fe243b3a32d4df8764839218e171178bd53de",
+      "estimatedBytes": 97081
     },
     {
       "chunkId": "nerul-chunk-2-0",
@@ -60,8 +60,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:d2620b58787941e3f08db870ccee84727df232f6ac9d8104050562acd929a7cb",
-      "estimatedBytes": 177
+      "contentHash": "sha256:8d437bf089c0344d4c84254df439b3c026dec6893fe810d58ca86e1aa2752406",
+      "estimatedBytes": 88840
     },
     {
       "chunkId": "nerul-chunk-0-1",
@@ -76,8 +76,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:f4d4e79d5e73091d84a30b8976ac1427b0501c3eac1c5bf813af639108af81c1",
-      "estimatedBytes": 178
+      "contentHash": "sha256:ebd0c4ecc4314e20b86cd678eb57b725c142f5f1c2dbe2ce597477125a209ce7",
+      "estimatedBytes": 98602
     },
     {
       "chunkId": "nerul-chunk-1-1",
@@ -92,8 +92,8 @@
       "priority": 1,
       "critical": true,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:7c17c799a38e72decaa08864077919e6a4825802ac12d2459468537e5b60d3f3",
-      "estimatedBytes": 178
+      "contentHash": "sha256:b3994ba99b71c26f52c2361249e7171bff8028b9f78f27997f4b60928457f3a5",
+      "estimatedBytes": 64057
     },
     {
       "chunkId": "nerul-chunk-2-1",
@@ -108,8 +108,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:ed25e95c0551277eb3ffbfc45a9b29df4196a9345eb29ea9f3aca1ffc6e5dc36",
-      "estimatedBytes": 177
+      "contentHash": "sha256:5cf2c4b6a4d6bfcbdaffb5e6f7b1c71b77595c3165b65dc84eef34bd32224026",
+      "estimatedBytes": 98255
     },
     {
       "chunkId": "nerul-chunk-0-2",
@@ -124,8 +124,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:b49ee9874f219ded48b0e91c28199f62b915a3bd9db6039d0c4e7a5893d1ca7a",
-      "estimatedBytes": 176
+      "contentHash": "sha256:12ea3b6ebd4b1fb352eeacc8bb048632c9496a908fda560d658a227f4bd8e95e",
+      "estimatedBytes": 22143
     },
     {
       "chunkId": "nerul-chunk-1-2",
@@ -140,8 +140,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:4dcbb637543e6479c197bb30edc60e63e5034c5ce589b39e62d9474bea47061d",
-      "estimatedBytes": 176
+      "contentHash": "sha256:c97be6fd1b3be430391f51f2de053b582167144ca14ca3e241c9e5802b3568bf",
+      "estimatedBytes": 62036
     },
     {
       "chunkId": "nerul-chunk-2-2",
@@ -156,8 +156,8 @@
       "priority": 2,
       "critical": false,
       "dependencies": ["prop.bollard.nerul01"],
-      "contentHash": "sha256:a1edde6ded764f07dfe3b31fb7561be68c4f1b37a556e84fac51e0eaaf65c59c",
-      "estimatedBytes": 175
+      "contentHash": "sha256:f68442b73cb355ae01ebfe8feb4db97c0bc5c39bf3ec4738b1c6db7f0abb21fd",
+      "estimatedBytes": 84619
     }
   ],
   "sharedAssetIds": ["prop.bollard.nerul01", "vehicle.player.sedan01"],

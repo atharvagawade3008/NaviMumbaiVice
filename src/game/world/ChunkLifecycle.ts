@@ -1,4 +1,5 @@
 import type { WorldBounds } from "../../shared/types.ts";
+import { computeSha256Hash } from "../core/AssetRegistry.ts";
 import { parseChunkPayload, type ChunkManifestRef, type ChunkPayload } from "./ManifestSchemas.ts";
 
 export type ChunkState =
@@ -13,12 +14,26 @@ export type ChunkState =
   | "failed";
 
 export interface ChunkDataFetcher {
-  fetchChunk(url: string, signal?: AbortSignal): Promise<unknown>;
+  fetchChunk?(url: string, signal?: AbortSignal): Promise<unknown>;
+  fetchChunkBytes?(url: string, signal?: AbortSignal): Promise<ArrayBuffer>;
 }
+
+const PLACEHOLDER_HASH_RE = /^sha256:0{64}$/i;
+
+export const httpChunkFetcher: ChunkDataFetcher = {
+  async fetchChunkBytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const res = await fetch(url, { signal });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch chunk ${url}: ${String(res.status)}`);
+    }
+    return await res.arrayBuffer();
+  },
+};
 
 /**
  * Hardened chunk lifecycle with internal AbortController cancellation,
- * Zod payload validation, safe disposal, and retry support.
+ * byte-size + SHA-256 integrity verification, Zod payload validation,
+ * safe disposal, and retry support.
  */
 export class BasicChunkRuntime {
   readonly chunkId: string;
@@ -30,7 +45,7 @@ export class BasicChunkRuntime {
   private readonly ref: ChunkManifestRef;
   private readonly fetcher: ChunkDataFetcher;
 
-  constructor(ref: ChunkManifestRef, fetcher: ChunkDataFetcher) {
+  constructor(ref: ChunkManifestRef, fetcher: ChunkDataFetcher = httpChunkFetcher) {
     this.chunkId = ref.chunkId;
     this.ref = ref;
     this.fetcher = fetcher;
@@ -79,13 +94,47 @@ export class BasicChunkRuntime {
         }
 
         this.currentState = "downloading";
-        const data = await this.fetcher.fetchChunk(this.ref.url, controller.signal);
-        if (this.isStale(myGeneration, controller.signal)) {
-          throw new DOMException("Chunk load aborted during download", "AbortError");
+        let rawJson: unknown;
+
+        if (this.fetcher.fetchChunkBytes) {
+          const buffer = await this.fetcher.fetchChunkBytes(this.ref.url, controller.signal);
+          if (this.isStale(myGeneration, controller.signal)) {
+            throw new DOMException("Chunk load aborted during download", "AbortError");
+          }
+
+          this.currentState = "validating";
+          if (buffer.byteLength !== this.ref.estimatedBytes) {
+            throw new Error(
+              `Chunk "${this.chunkId}" byte size mismatch: expected ${String(this.ref.estimatedBytes)}, got ${String(buffer.byteLength)}.`,
+            );
+          }
+          if (PLACEHOLDER_HASH_RE.test(this.ref.contentHash)) {
+            throw new Error(`Chunk "${this.chunkId}" uses a placeholder all-zero contentHash.`);
+          }
+          const actualHash = await computeSha256Hash(buffer);
+          if (actualHash.toLowerCase() !== this.ref.contentHash.toLowerCase()) {
+            throw new Error(
+              `Chunk "${this.chunkId}" SHA-256 mismatch: expected ${this.ref.contentHash}, got ${actualHash}.`,
+            );
+          }
+          if (this.isStale(myGeneration, controller.signal)) {
+            throw new DOMException("Chunk load aborted during validation", "AbortError");
+          }
+
+          rawJson = JSON.parse(new TextDecoder().decode(buffer)) as unknown;
+        } else if (this.fetcher.fetchChunk) {
+          rawJson = await this.fetcher.fetchChunk(this.ref.url, controller.signal);
+          if (this.isStale(myGeneration, controller.signal)) {
+            throw new DOMException("Chunk load aborted during download", "AbortError");
+          }
+          this.currentState = "validating";
+        } else {
+          throw new Error(
+            `No fetchChunk or fetchChunkBytes handler configured for ${this.chunkId}.`,
+          );
         }
 
-        this.currentState = "validating";
-        const parsed = parseChunkPayload(data);
+        const parsed = parseChunkPayload(rawJson);
         if (parsed.chunkId !== this.chunkId) {
           throw new Error(
             `Chunk ID mismatch: expected "${this.chunkId}", got "${parsed.chunkId}".`,
