@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type {
   CameraMode,
   GameRuntime,
@@ -7,61 +7,57 @@ import type {
   QualityPreset,
   RuntimeStatus,
 } from "../../shared/types.ts";
+import { CameraRig } from "../cameras/CameraRig.ts";
+import { AssetRegistry } from "../core/AssetRegistry.ts";
 import { FixedStepLoop } from "../core/FixedStepLoop.ts";
 import { InputSystem } from "../input/InputSystem.ts";
-import { disposeObject3D } from "../rendering/disposeObject3D.ts";
+import { PhysicsWorld } from "../physics/PhysicsWorld.ts";
+import {
+  createEnvironmentTextures,
+  type EnvironmentTextureSet,
+} from "../rendering/ProceduralTextures.ts";
 import { getQualityConfig } from "../rendering/QualitySettings.ts";
-import { buildNerulSamplePreview } from "../world/NerulSamplePreview.ts";
+import { SceneManager } from "../rendering/SceneManager.ts";
+import { VehicleController } from "../vehicles/VehicleController.ts";
+import { buildNerulWorld, type SpawnTransform } from "../world/NerulWorldBuilder.ts";
 
 export interface RuntimeCallbacks {
   onPauseRequested?: () => void;
   onCameraModeChanged?: (mode: CameraMode) => void;
+  onLoadingProgress?: (percent: number, stage: string) => void;
   onContextLost?: (reason: string) => void;
 }
 
-interface PlaceholderVehicleState {
-  x: number;
-  z: number;
-  yaw: number;
-  speed: number;
-  prevX: number;
-  prevZ: number;
-  prevYaw: number;
-}
-
 /**
- * Dedicated Three.js game runtime. Owns the WebGLRenderer, scene graph,
- * fixed-timestep simulation loop, input sampling, and GPU resource disposal.
+ * Dedicated Three.js + Rapier 3D game runtime for Navi Mumbai Vice.
+ * Owns renderer, SceneManager, PhysicsWorld, AssetRegistry, VehicleController, and CameraRig.
  */
 export class NaviMumbaiRuntime implements GameRuntime {
   private renderer: THREE.WebGLRenderer | null = null;
-  private scene: THREE.Scene | null = null;
+  private sceneManager: SceneManager | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
   private canvas: HTMLCanvasElement | null = null;
-  private worldRoot: THREE.Group | null = null;
-  private vehicleGroup: THREE.Group | null = null;
+  private textures: EnvironmentTextureSet | null = null;
 
   private readonly input = new InputSystem();
   private readonly loop = new FixedStepLoop();
+  private readonly assets = new AssetRegistry();
+  private readonly physics = new PhysicsWorld();
+  private readonly cameraRig = new CameraRig();
   private readonly callbacks: RuntimeCallbacks;
+
+  private vehicleController: VehicleController | null = null;
+  private vehicleRoot: THREE.Object3D | null = null;
+  private spawnTransform: SpawnTransform = { x: 0, y: 0.6, z: 0, yaw: 0 };
 
   private status: RuntimeStatus = "idle";
   private qualityPreset: QualityPreset = "medium";
-  private cameraMode: CameraMode = "thirdPerson";
   private rafId: number | null = null;
   private activeChunksCount = 1;
-  private loadedAssetBytes = 0;
 
-  private readonly vehicle: PlaceholderVehicleState = {
-    x: 0,
-    z: 0,
-    yaw: 0,
-    speed: 0,
-    prevX: 0,
-    prevZ: 0,
-    prevYaw: 0,
-  };
+  private readonly tmpPosePos = new THREE.Vector3();
+  private readonly tmpPoseQuat = new THREE.Quaternion();
 
   private readonly handleResize = (): void => {
     if (!this.renderer || !this.camera || !this.canvas) {
@@ -78,7 +74,7 @@ export class NaviMumbaiRuntime implements GameRuntime {
     event.preventDefault();
     this.pause();
     this.status = "error";
-    this.callbacks.onContextLost?.("WebGL context was lost. Please reload or resume.");
+    this.callbacks.onContextLost?.("WebGL context was lost. Please reload or return to menu.");
   };
 
   constructor(callbacks: RuntimeCallbacks = {}) {
@@ -92,38 +88,68 @@ export class NaviMumbaiRuntime implements GameRuntime {
     this.status = "starting";
     this.canvas = canvas;
 
+    this.callbacks.onLoadingProgress?.(10, "Initializing WebGL renderer...");
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: "high-performance",
     });
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x87b7d6);
-    scene.fog = new THREE.Fog(0x87b7d6, 120, 650);
-    this.scene = scene;
+    const sceneManager = new SceneManager();
+    this.sceneManager = sceneManager;
 
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
-    const camera = new THREE.PerspectiveCamera(65, width / Math.max(1, height), 0.1, 700);
+    const camera = new THREE.PerspectiveCamera(65, width / Math.max(1, height), 0.1, 800);
     this.camera = camera;
 
-    this.setupLighting(scene);
-    this.setupPlaceholderWorld(scene);
+    this.setupLighting(sceneManager.scene);
+
+    this.callbacks.onLoadingProgress?.(30, "Initializing Rapier 3D physics...");
+    await this.physics.init();
+    if (this.isDisposed()) {
+      return;
+    }
+
+    this.callbacks.onLoadingProgress?.(50, "Loading shared asset manifest...");
+    await this.loadSharedManifestAndAssets();
+    if (this.isDisposed()) {
+      return;
+    }
+
+    this.callbacks.onLoadingProgress?.(75, "Building Nerul geographic environment...");
+    const textures = createEnvironmentTextures();
+    this.textures = textures;
+    const nerulWorld = buildNerulWorld(textures);
+    this.spawnTransform = nerulWorld.spawn;
+    sceneManager.addStatic(nerulWorld.worldGroup);
+    this.physics.addBuildingColliders(nerulWorld.buildingColliders);
+    await this.placeInstancedBollards(sceneManager, nerulWorld.bollardTransforms);
+    if (this.isDisposed()) {
+      return;
+    }
+
+    this.callbacks.onLoadingProgress?.(90, "Spawning player vehicle...");
+    this.vehicleController = new VehicleController(this.physics, this.spawnTransform);
+    this.vehicleRoot = await this.createVehicleVisual();
+    sceneManager.addDynamic(this.vehicleRoot);
+
     this.applyQualityPreset();
-    void this.loadSampleGlb(scene);
 
     canvas.addEventListener("webglcontextlost", this.handleContextLost);
     window.addEventListener("resize", this.handleResize);
     this.handleResize();
 
     this.input.attach(window);
+    this.cameraRig.reset();
     this.loop.resetClock();
     this.status = "running";
+    this.callbacks.onLoadingProgress?.(100, "Ready");
     this.scheduleNextFrame();
-
-    await Promise.resolve();
   }
 
   pause(): void {
@@ -146,32 +172,25 @@ export class NaviMumbaiRuntime implements GameRuntime {
     this.scheduleNextFrame();
   }
 
+  resetVehicle(): void {
+    this.vehicleController?.reset(this.spawnTransform);
+    this.cameraRig.reset();
+  }
+
   setQualityPreset(preset: QualityPreset): void {
     this.qualityPreset = preset;
     this.applyQualityPreset();
   }
 
   getCameraMode(): CameraMode {
-    return this.cameraMode;
+    return this.cameraRig.getMode();
   }
 
   setCameraMode(mode: CameraMode): void {
-    if (this.cameraMode !== mode) {
-      this.cameraMode = mode;
+    if (this.cameraRig.getMode() !== mode) {
+      this.cameraRig.setMode(mode);
       this.callbacks.onCameraModeChanged?.(mode);
     }
-  }
-
-  getScene(): THREE.Scene | null {
-    return this.scene;
-  }
-
-  addLoadedAssetBytes(bytes: number): void {
-    this.loadedAssetBytes += Math.max(0, bytes);
-  }
-
-  setActiveChunksCount(count: number): void {
-    this.activeChunksCount = Math.max(0, count);
   }
 
   getTelemetry(): GameTelemetry {
@@ -185,7 +204,9 @@ export class NaviMumbaiRuntime implements GameRuntime {
       drawCalls: info?.render.calls ?? 0,
       triangles: info?.render.triangles ?? 0,
       activeChunks: this.activeChunksCount,
-      loadedAssetBytes: this.loadedAssetBytes,
+      loadedAssetBytes: this.assets.getLoadedBytes(),
+      speedKmh: this.vehicleController?.getSpeedKmh() ?? 0,
+      gearLabel: this.vehicleController?.getGearLabel() ?? "N",
     };
   }
 
@@ -202,18 +223,21 @@ export class NaviMumbaiRuntime implements GameRuntime {
       this.canvas.removeEventListener("webglcontextlost", this.handleContextLost);
     }
 
-    if (this.scene) {
-      disposeObject3D(this.scene);
-      this.scene.clear();
-    }
+    this.textures?.dispose();
+    this.textures = null;
+
+    this.sceneManager?.dispose();
+    this.sceneManager = null;
+
+    this.assets.disposeAll();
+    this.physics.dispose();
 
     this.renderer?.dispose();
     this.renderer = null;
-    this.scene = null;
     this.camera = null;
     this.sunLight = null;
-    this.worldRoot = null;
-    this.vehicleGroup = null;
+    this.vehicleController = null;
+    this.vehicleRoot = null;
     this.canvas = null;
 
     await Promise.resolve();
@@ -237,8 +261,8 @@ export class NaviMumbaiRuntime implements GameRuntime {
       onFixedUpdate: (dt) => {
         this.fixedUpdate(dt);
       },
-      onRender: (alpha) => {
-        this.renderScene(alpha);
+      onRender: (alpha, frameDelta) => {
+        this.renderScene(alpha, frameDelta);
       },
     });
 
@@ -255,201 +279,159 @@ export class NaviMumbaiRuntime implements GameRuntime {
     }
 
     if (snapshot.cameraTogglePressed) {
-      this.setCameraMode(this.cameraMode === "thirdPerson" ? "cockpit" : "thirdPerson");
+      this.setCameraMode(this.cameraRig.getMode() === "thirdPerson" ? "cockpit" : "thirdPerson");
     }
 
-    this.vehicle.prevX = this.vehicle.x;
-    this.vehicle.prevZ = this.vehicle.z;
-    this.vehicle.prevYaw = this.vehicle.yaw;
+    if (snapshot.lookDeltaX !== 0 || snapshot.lookDeltaY !== 0) {
+      this.cameraRig.applyLookDelta(snapshot.lookDeltaX, snapshot.lookDeltaY);
+    }
 
     if (snapshot.resetPressed) {
-      this.vehicle.x = 0;
-      this.vehicle.z = 0;
-      this.vehicle.yaw = 0;
-      this.vehicle.speed = 0;
-      this.vehicle.prevX = 0;
-      this.vehicle.prevZ = 0;
-      this.vehicle.prevYaw = 0;
+      this.resetVehicle();
       return;
     }
 
-    // Phase 0 placeholder kinematic motion until Rapier vehicle controller in Phase 1.
-    const accel = 14;
-    const reverseAccel = 10;
-    const drag = snapshot.handbrake ? 8.5 : 2.2;
-    const maxForwardSpeed = 28;
-    const maxReverseSpeed = -10;
-
-    if (snapshot.throttle > 0) {
-      this.vehicle.speed += accel * snapshot.throttle * dt;
+    if (this.vehicleController) {
+      this.vehicleController.fixedUpdate(dt, snapshot);
+      this.physics.step(dt);
     }
-    if (snapshot.brake > 0) {
-      this.vehicle.speed -= reverseAccel * snapshot.brake * dt;
-    }
-
-    const dragSign = Math.sign(this.vehicle.speed);
-    const dragDelta = drag * dt;
-    if (Math.abs(this.vehicle.speed) <= dragDelta) {
-      this.vehicle.speed = 0;
-    } else {
-      this.vehicle.speed -= dragSign * dragDelta;
-    }
-
-    this.vehicle.speed = Math.max(maxReverseSpeed, Math.min(maxForwardSpeed, this.vehicle.speed));
-
-    if (Math.abs(this.vehicle.speed) > 0.25) {
-      const steerFactor = Math.min(1, Math.abs(this.vehicle.speed) / 8);
-      const directionSign = this.vehicle.speed >= 0 ? 1 : -1;
-      this.vehicle.yaw += snapshot.steer * 2.1 * steerFactor * directionSign * dt;
-    }
-
-    this.vehicle.x -= Math.sin(this.vehicle.yaw) * this.vehicle.speed * dt;
-    this.vehicle.z -= Math.cos(this.vehicle.yaw) * this.vehicle.speed * dt;
   }
 
-  private renderScene(alpha: number): void {
-    if (!this.renderer || !this.scene || !this.camera || !this.vehicleGroup) {
+  private renderScene(alpha: number, frameDelta: number): void {
+    if (
+      !this.renderer ||
+      !this.sceneManager ||
+      !this.camera ||
+      !this.vehicleController ||
+      !this.vehicleRoot
+    ) {
       return;
     }
 
-    const interpX = THREE.MathUtils.lerp(this.vehicle.prevX, this.vehicle.x, alpha);
-    const interpZ = THREE.MathUtils.lerp(this.vehicle.prevZ, this.vehicle.z, alpha);
-    const interpYaw = THREE.MathUtils.lerp(this.vehicle.prevYaw, this.vehicle.yaw, alpha);
+    this.vehicleController.syncVisual(alpha, this.vehicleRoot);
+    this.vehicleController.getInterpolatedPose(alpha, this.tmpPosePos, this.tmpPoseQuat);
 
-    this.vehicleGroup.position.set(interpX, 0, interpZ);
-    this.vehicleGroup.rotation.y = interpYaw;
-
-    if (this.cameraMode === "thirdPerson") {
-      const chaseDistance = 9;
-      const chaseHeight = 4;
-      const camX = interpX + Math.sin(interpYaw) * chaseDistance;
-      const camZ = interpZ + Math.cos(interpYaw) * chaseDistance;
-      this.camera.position.set(camX, chaseHeight, camZ);
-      this.camera.lookAt(interpX, 1.1, interpZ);
-    } else {
-      const cockpitForward = 0.35;
-      const cockpitHeight = 1.35;
-      const camX = interpX - Math.sin(interpYaw) * cockpitForward;
-      const camZ = interpZ - Math.cos(interpYaw) * cockpitForward;
-      const lookX = interpX - Math.sin(interpYaw) * 20;
-      const lookZ = interpZ - Math.cos(interpYaw) * 20;
-      this.camera.position.set(camX, cockpitHeight, camZ);
-      this.camera.lookAt(lookX, 1.25, lookZ);
+    if (this.sunLight) {
+      this.sunLight.position.set(
+        this.tmpPosePos.x + 45,
+        this.tmpPosePos.y + 75,
+        this.tmpPosePos.z + 35,
+      );
+      this.sunLight.target.position.copy(this.tmpPosePos);
+      this.sunLight.target.updateMatrixWorld();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.cameraRig.update(
+      this.camera,
+      this.tmpPosePos,
+      this.tmpPoseQuat,
+      this.vehicleController.getSpeedKmh() / 3.6,
+      frameDelta,
+      this.physics,
+      this.vehicleController.body,
+    );
+
+    this.renderer.render(this.sceneManager.scene, this.camera);
   }
 
   private setupLighting(scene: THREE.Scene): void {
-    const hemi = new THREE.HemisphereLight(0xdff1ff, 0x3b444b, 0.85);
+    const hemi = new THREE.HemisphereLight(0xdff1ff, 0x454e45, 0.9);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff4e0, 1.8);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.0);
     sun.position.set(45, 75, 35);
     sun.castShadow = true;
     sun.shadow.camera.near = 5;
     sun.shadow.camera.far = 220;
-    sun.shadow.camera.left = -60;
-    sun.shadow.camera.right = 60;
-    sun.shadow.camera.top = 60;
-    sun.shadow.camera.bottom = -60;
+    sun.shadow.camera.left = -70;
+    sun.shadow.camera.right = 70;
+    sun.shadow.camera.top = 70;
+    sun.shadow.camera.bottom = -70;
+    sun.shadow.bias = -0.0005;
     scene.add(sun);
+    scene.add(sun.target);
     this.sunLight = sun;
   }
 
-  private setupPlaceholderWorld(scene: THREE.Scene): void {
-    const worldRoot = new THREE.Group();
-    worldRoot.name = "world-root";
-
-    const groundGeo = new THREE.PlaneGeometry(400, 400);
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: 0x353b42,
-      roughness: 0.92,
-      metalness: 0.05,
-    });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    worldRoot.add(ground);
-
-    const grid = new THREE.GridHelper(400, 80, 0x6c7a89, 0x4b5563);
-    grid.position.y = 0.02;
-    worldRoot.add(grid);
-
-    const vehicleGroup = new THREE.Group();
-    vehicleGroup.name = "player-vehicle-placeholder";
-
-    const bodyGeo = new THREE.BoxGeometry(1.85, 0.75, 4.2);
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0xe63946,
-      roughness: 0.35,
-      metalness: 0.4,
-    });
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    body.position.y = 0.75;
-    body.castShadow = true;
-    vehicleGroup.add(body);
-
-    const cabinGeo = new THREE.BoxGeometry(1.55, 0.55, 2.0);
-    const cabinMat = new THREE.MeshStandardMaterial({
-      color: 0x1d2633,
-      roughness: 0.2,
-      metalness: 0.6,
-    });
-    const cabin = new THREE.Mesh(cabinGeo, cabinMat);
-    cabin.position.set(0, 1.32, 0.15);
-    cabin.castShadow = true;
-    vehicleGroup.add(cabin);
-
-    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 16);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const wheelMat = new THREE.MeshStandardMaterial({
-      color: 0x181a1f,
-      roughness: 0.85,
-      metalness: 0.1,
-    });
-    const wheelOffsets: Array<[number, number, number]> = [
-      [-0.95, 0.36, -1.3],
-      [0.95, 0.36, -1.3],
-      [-0.95, 0.36, 1.3],
-      [0.95, 0.36, 1.3],
-    ];
-    for (const [wx, wy, wz] of wheelOffsets) {
-      const wheel = new THREE.Mesh(wheelGeo, wheelMat);
-      wheel.position.set(wx, wy, wz);
-      wheel.castShadow = true;
-      vehicleGroup.add(wheel);
-    }
-
-    worldRoot.add(vehicleGroup);
-    worldRoot.add(buildNerulSamplePreview());
-    scene.add(worldRoot);
-
-    this.worldRoot = worldRoot;
-    this.vehicleGroup = vehicleGroup;
-  }
-
-  private async loadSampleGlb(scene: THREE.Scene): Promise<void> {
-    const loader = new GLTFLoader();
+  private async loadSharedManifestAndAssets(): Promise<void> {
     try {
-      const response = await fetch("/assets/shared/props/nerul_bollard01.glb");
+      const response = await fetch("/assets/shared/asset-manifest.json");
       if (!response.ok) {
         return;
       }
-      const buffer = await response.arrayBuffer();
-      if (this.isDisposed()) {
-        return;
-      }
-      const gltf = await loader.parseAsync(buffer, "/assets/shared/props/");
-      if (this.isDisposed()) {
-        disposeObject3D(gltf.scene);
-        return;
-      }
-      gltf.scene.position.set(4, 0, -6);
-      scene.add(gltf.scene);
-      this.addLoadedAssetBytes(buffer.byteLength);
+      const raw = (await response.json()) as unknown;
+      this.assets.registerManifest(raw);
+      await this.assets.preload(["vehicle.player.sedan01", "prop.bollard.nerul01"]);
     } catch {
-      // Non-critical sample prop failure must not crash the runtime.
+      // Fallback primitives remain available if manifest preload fails.
+    }
+  }
+
+  private async createVehicleVisual(): Promise<THREE.Object3D> {
+    if (this.assets.has("vehicle.player.sedan01")) {
+      try {
+        const gltf = await this.assets.load<GLTF>("vehicle.player.sedan01");
+        const clone = gltf.scene.clone(true);
+        clone.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        return clone;
+      } catch {
+        // Fall through to fallback box visual.
+      }
+    }
+
+    const fallback = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.85, 0.75, 4.2),
+      new THREE.MeshStandardMaterial({ color: 0xd1232d, roughness: 0.35 }),
+    );
+    body.position.y = 0.65;
+    body.castShadow = true;
+    fallback.add(body);
+    return fallback;
+  }
+
+  private findFirstMesh(root: THREE.Object3D): THREE.Mesh | null {
+    let found: THREE.Mesh | null = null;
+    root.traverse((child) => {
+      if (!found && child instanceof THREE.Mesh) {
+        found = child;
+      }
+    });
+    return found;
+  }
+
+  private async placeInstancedBollards(
+    sceneManager: SceneManager,
+    transforms: THREE.Matrix4[],
+  ): Promise<void> {
+    if (transforms.length === 0 || !this.assets.has("prop.bollard.nerul01")) {
+      return;
+    }
+    try {
+      const gltf = await this.assets.load<GLTF>("prop.bollard.nerul01");
+      const meshRef = this.findFirstMesh(gltf.scene);
+      if (!meshRef) {
+        return;
+      }
+      const instanced = new THREE.InstancedMesh(
+        meshRef.geometry,
+        meshRef.material,
+        transforms.length,
+      );
+      instanced.castShadow = true;
+      transforms.forEach((mat, idx) => {
+        instanced.setMatrixAt(idx, mat);
+      });
+      instanced.instanceMatrix.needsUpdate = true;
+      instanced.name = "nerul-instanced-bollards";
+      sceneManager.addStatic(instanced);
+    } catch {
+      // Optional street prop failure must not block runtime startup.
     }
   }
 
@@ -470,9 +452,6 @@ export class NaviMumbaiRuntime implements GameRuntime {
     if (this.camera) {
       this.camera.far = config.farPlane;
       this.camera.updateProjectionMatrix();
-    }
-    if (this.worldRoot) {
-      this.worldRoot.visible = true;
     }
   }
 }

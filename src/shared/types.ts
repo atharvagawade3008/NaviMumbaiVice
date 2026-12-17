@@ -13,12 +13,15 @@ export interface GameTelemetry {
   triangles: number;
   activeChunks: number;
   loadedAssetBytes: number;
+  speedKmh: number;
+  gearLabel: string;
 }
 
 export interface GameRuntime {
   start(canvas: HTMLCanvasElement): Promise<void>;
   pause(): void;
   resume(): void;
+  resetVehicle(): void;
   setQualityPreset(preset: QualityPreset): void;
   getTelemetry(): GameTelemetry;
   dispose(): Promise<void>;
@@ -32,6 +35,8 @@ export interface InputSnapshot {
   resetPressed: boolean;
   pausePressed: boolean;
   cameraTogglePressed: boolean;
+  lookDeltaX: number;
+  lookDeltaY: number;
 }
 
 export interface WorldBounds {

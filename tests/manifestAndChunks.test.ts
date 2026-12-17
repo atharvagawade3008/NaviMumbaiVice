@@ -22,8 +22,9 @@ describe("ManifestSchemas", () => {
       await readFile(path.resolve("public/assets/shared/asset-manifest.json"), "utf8"),
     ) as unknown;
     const entries = parseAssetManifestList(raw);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]?.id).toBe("prop.bollard.nerul01");
+    expect(entries.length).toBeGreaterThanOrEqual(2);
+    expect(entries.some((e) => e.id === "prop.bollard.nerul01")).toBe(true);
+    expect(entries.some((e) => e.id === "vehicle.player.sedan01")).toBe(true);
   });
 
   it("rejects unsupported schemaVersion and invalid bounds", async () => {

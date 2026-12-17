@@ -15,6 +15,8 @@ const EMPTY_TELEMETRY: GameTelemetry = {
   triangles: 0,
   activeChunks: 0,
   loadedAssetBytes: 0,
+  speedKmh: 0,
+  gearLabel: "N",
 };
 
 /**

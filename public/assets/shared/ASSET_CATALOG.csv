@@ -1,2 +1,3 @@
 asset_id,filename,creator,source_url,licence,attribution,modified,commercial_use,redistribution,date_acquired,reviewer,status
 prop.bollard.nerul01,public/assets/shared/props/nerul_bollard01.glb,Navi Mumbai Vice Project,local:tools/asset-validator/createSampleGlb.ts,CC0-1.0,None required,No,Yes,Yes,2026-12-17,Phase0-Agent,Approved
+vehicle.player.sedan01,public/assets/shared/vehicles/nerul_sedan01.glb,Navi Mumbai Vice Project,local:tools/asset-validator/createSedanGlb.ts,CC0-1.0,None required,No,Yes,Yes,2026-12-17,Phase1-Agent,Approved

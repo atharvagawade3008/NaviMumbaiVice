@@ -29,6 +29,8 @@ export function GameCanvasHost({ active, paused, onRuntimeReady }: GameCanvasHos
   const qualityPreset = useGameStore((s) => s.qualityPreset);
   const pauseGame = useGameStore((s) => s.pauseGame);
   const setCameraMode = useGameStore((s) => s.setCameraMode);
+  const setLoadingProgress = useGameStore((s) => s.setLoadingProgress);
+  const finishLoading = useGameStore((s) => s.finishLoading);
   const setError = useGameStore((s) => s.setError);
 
   useEffect(() => {
@@ -53,6 +55,9 @@ export function GameCanvasHost({ active, paused, onRuntimeReady }: GameCanvasHos
       onCameraModeChanged: (mode) => {
         setCameraMode(mode);
       },
+      onLoadingProgress: (percent, stage) => {
+        setLoadingProgress(percent, stage);
+      },
       onContextLost: (reason) => {
         setError(reason);
       },
@@ -61,17 +66,31 @@ export function GameCanvasHost({ active, paused, onRuntimeReady }: GameCanvasHos
     runtimeRef.current = runtime;
     onRuntimeReady(runtime);
 
-    void runtime.start(canvas).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : "Failed to initialize game runtime.";
-      setError(message);
-    });
+    void runtime
+      .start(canvas)
+      .then(() => {
+        finishLoading();
+        canvas.focus();
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : "Failed to initialize game runtime.";
+        setError(message);
+      });
 
     return () => {
       onRuntimeReady(null);
       runtimeRef.current = null;
       void runtime.dispose();
     };
-  }, [active, onRuntimeReady, pauseGame, setCameraMode, setError]);
+  }, [
+    active,
+    finishLoading,
+    onRuntimeReady,
+    pauseGame,
+    setCameraMode,
+    setError,
+    setLoadingProgress,
+  ]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
@@ -82,6 +101,7 @@ export function GameCanvasHost({ active, paused, onRuntimeReady }: GameCanvasHos
       runtime.pause();
     } else {
       runtime.resume();
+      canvasRef.current?.focus();
     }
   }, [active, paused]);
 
@@ -89,5 +109,5 @@ export function GameCanvasHost({ active, paused, onRuntimeReady }: GameCanvasHos
     runtimeRef.current?.setQualityPreset(qualityPreset);
   }, [qualityPreset]);
 
-  return <canvas ref={canvasRef} className="game-canvas" />;
+  return <canvas ref={canvasRef} className="game-canvas" tabIndex={0} />;
 }

@@ -1,15 +1,19 @@
 import { create } from "zustand";
 import type { CameraMode, QualityPreset } from "../shared/types.ts";
 
-export type AppScreen = "menu" | "playing" | "paused" | "error";
+export type AppScreen = "menu" | "loading" | "playing" | "paused" | "error";
 
 interface GameUIState {
   screen: AppScreen;
   qualityPreset: QualityPreset;
   cameraMode: CameraMode;
   showTelemetry: boolean;
+  loadingPercent: number;
+  loadingStage: string;
   errorMessage: string | null;
   startGame: () => void;
+  setLoadingProgress: (percent: number, stage: string) => void;
+  finishLoading: () => void;
   pauseGame: () => void;
   resumeGame: () => void;
   exitToMenu: () => void;
@@ -24,9 +28,23 @@ export const useGameStore = create<GameUIState>((set) => ({
   qualityPreset: "medium",
   cameraMode: "thirdPerson",
   showTelemetry: true,
+  loadingPercent: 0,
+  loadingStage: "Preparing...",
   errorMessage: null,
   startGame: () => {
-    set({ screen: "playing", errorMessage: null });
+    set({
+      screen: "loading",
+      loadingPercent: 0,
+      loadingStage: "Initializing...",
+      cameraMode: "thirdPerson",
+      errorMessage: null,
+    });
+  },
+  setLoadingProgress: (loadingPercent, loadingStage) => {
+    set({ loadingPercent, loadingStage });
+  },
+  finishLoading: () => {
+    set((state) => (state.screen === "loading" ? { screen: "playing" } : state));
   },
   pauseGame: () => {
     set((state) => (state.screen === "playing" ? { screen: "paused" } : state));
@@ -35,7 +53,7 @@ export const useGameStore = create<GameUIState>((set) => ({
     set((state) => (state.screen === "paused" ? { screen: "playing" } : state));
   },
   exitToMenu: () => {
-    set({ screen: "menu", errorMessage: null });
+    set({ screen: "menu", errorMessage: null, loadingPercent: 0 });
   },
   setQualityPreset: (qualityPreset) => {
     set({ qualityPreset });
